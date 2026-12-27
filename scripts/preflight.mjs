@@ -73,6 +73,20 @@ requireTogether(
   ["QSTASH_TOKEN", "QSTASH_CURRENT_SIGNING_KEY", "QSTASH_NEXT_SIGNING_KEY"],
   "QStash scheduling",
 );
+const oneOf = (name, values) => {
+  if (process.env[name] && !values.includes(process.env[name])) errors.push(`${name} must be one of: ${values.join(", ")}`);
+};
+oneOf("BILLING_MODE", ["off", "shadow", "managed", "enforce"]);
+oneOf("PADDLE_ENVIRONMENT", ["sandbox", "live"]);
+oneOf("AI_PROVIDER_DEFAULT", ["openai", "groq"]);
+if (process.env.BILLING_MODE && process.env.BILLING_MODE !== "off") {
+  requireTogether(["BILLING_MODE"], ["BILLING_BASE_URL", "BILLING_KEY_ID", "BILLING_KEY_SECRET"], "Central billing");
+  if (process.env.BILLING_BASE_URL && !process.env.BILLING_BASE_URL.startsWith("https://")) errors.push("BILLING_BASE_URL must use https");
+  if (process.env.BILLING_KEY_SECRET && process.env.BILLING_KEY_SECRET.length < 32) errors.push("BILLING_KEY_SECRET must be at least 32 characters");
+}
+if (process.env.BILLING_MODE === "enforce") requireTogether(["BILLING_MODE"], ["PADDLE_ENVIRONMENT", "PADDLE_CLIENT_TOKEN"], "Online checkout");
+requireTogether(["OPENAI_API_KEY", "OPENAI_MODEL"], ["OPENAI_API_KEY", "OPENAI_MODEL"], "OpenAI");
+requireTogether(["GROQ_API_KEY", "AI_GROQ_WORKSPACE_IDS"], ["GROQ_API_KEY", "GROQ_MODEL"], "Groq");
 requireTogether(
   ["GOOGLE_CLIENT_ID", "GOOGLE_CLIENT_SECRET", "GOOGLE_REDIRECT_URI"],
   ["GOOGLE_CLIENT_ID", "GOOGLE_CLIENT_SECRET", "GOOGLE_REDIRECT_URI", "SPACE_API_SECRET"],

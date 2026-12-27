@@ -2,12 +2,15 @@ import { and, eq, gt, isNull, ne, or, sql } from "drizzle-orm";
 import { db } from "@/db";
 import { contacts, organizationInvitations, organizationMemberships, organizations, usageCounters, workflows } from "@/db/schema";
 import { getPlanCatalog } from "@/lib/plan-catalog";
+import { refreshPlan } from "@/lib/plan-refresh";
 import { FEATURE_LABELS, featureError, limitError, planLimits, type LimitMetric, type PlanLimits, type PlanRow } from "@/lib/plan-rules";
 
 export type Entitlements = {
   planKey: string | null;
   plan: PlanRow | null;
   planName: string;
+  /** "billing" when the billing service set the plan, "manual" when the owner did. */
+  planSource: string;
   contactSales: boolean;
   limits: PlanLimits;
   features: string[];
@@ -17,24 +20,31 @@ export type Entitlements = {
 const NO_LIMITS: PlanLimits = { contacts: null, seats: null, ai_requests: null, email_sends: null, daily_emails: null, workflows: null };
 
 export async function getEntitlements(organizationId: string): Promise<Entitlements> {
+  const planInUse = await refreshPlan(organizationId);
   const [{ plans }, [organization]] = await Promise.all([
     getPlanCatalog(),
-    db.select({ planKey: organizations.planKey, overrides: organizations.planOverrides, legacyFeatures: organizations.legacyFeatures })
+    db.select({ planKey: organizations.planKey, planSource: organizations.planSource, overrides: organizations.planOverrides, legacyFeatures: organizations.legacyFeatures })
       .from(organizations).where(eq(organizations.id, organizationId)).limit(1),
   ]);
   if (!organization) throw new Error("Organization not found");
   const allFeatures = Object.keys(FEATURE_LABELS);
-  const plan = plans.find((row) => row.key === organization.planKey);
-  if (!plan) return { planKey: null, plan: null, planName: "Legacy", contactSales: false, limits: NO_LIMITS, features: allFeatures, plans };
+  const plan = plans.find((row) => row.key === (planInUse ?? organization.planKey));
+  if (!plan) return { planKey: null, plan: null, planName: "Legacy", planSource: organization.planSource, contactSales: false, limits: NO_LIMITS, features: allFeatures, plans };
   return {
     planKey: plan.key,
     plan,
     planName: plan.name,
+    planSource: organization.planSource,
     contactSales: plan.contactSales,
     limits: planLimits(plan, organization.overrides),
     features: organization.legacyFeatures ? allFeatures : plan.features,
     plans,
   };
+}
+
+/** A workspace that already pays, or whose plan the owner set, never starts a second subscription. */
+export function canBuyOnline({ plan, planSource }: Pick<Entitlements, "plan" | "planSource">): boolean {
+  return planSource !== "manual" && plan !== null && plan.monthlyPriceCents === 0;
 }
 
 export async function assertFeature(organizationId: string, feature: string): Promise<void> {

@@ -1,20 +1,11 @@
 import { NextRequest, NextResponse } from "next/server";
 import { withApiGuard } from "@/lib/api-guard";
 import { getAppConfig } from "@/lib/app-config";
-import { countContacts, countSeats, countWorkflows, getEntitlements, getMonthlyUsage } from "@/lib/entitlements";
+import { checkoutIsOpen } from "@/lib/billing-client";
+import { canBuyOnline, countContacts, countSeats, countWorkflows, getEntitlements, getMonthlyUsage } from "@/lib/entitlements";
 import { toPublicPlan } from "@/lib/plan-rules";
 import { refreshPlan } from "@/lib/plan-refresh";
 import { latestPlanChoice } from "@/lib/terms-acceptance";
-
-/** Builds the billing link for one plan, or null while no billing page is configured. */
-function selectUrl(base: string, product: string, plan: string, period: "monthly" | "yearly"): string | null {
-  if (!base) return null;
-  const url = new URL(base);
-  url.searchParams.set("product", product);
-  url.searchParams.set("plan", plan);
-  url.searchParams.set("billing_period", period);
-  return url.toString();
-}
 
 async function GETHandler(request: NextRequest) {
   const orgId = request.headers.get("x-tenant-id")!;
@@ -42,13 +33,10 @@ async function GETHandler(request: NextRequest) {
       plans: entitlements.plans.filter((plan) => plan.isActive).map((plan) => ({
         ...toPublicPlan(plan, config.brandName || undefined),
         current: plan.key === planKey,
-        selectUrl: plan.contactSales || plan.monthlyPriceCents === 0 ? null : {
-          monthly: selectUrl(config.spaceBillingUrl, config.spaceProductKey, plan.key, "monthly"),
-          yearly: selectUrl(config.spaceBillingUrl, config.spaceProductKey, plan.key, "yearly"),
-        },
       })),
       pendingChoice,
-      portalUrl: config.spaceBillingUrl || null,
+      checkoutOpen: checkoutIsOpen() && canBuyOnline(entitlements),
+      paidOnline: entitlements.planSource === "billing" && Boolean(current?.monthlyPriceCents || contactSales),
       contactUrl: config.contactUrl || (config.supportEmail ? `mailto:${config.supportEmail}` : null),
       supportEmail: config.supportEmail || null,
       refund: config.refundUrl ? { days: Number(config.refundDays) || null, url: config.refundUrl } : null,

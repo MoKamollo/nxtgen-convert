@@ -138,22 +138,11 @@ export function sortPlans<T extends { sortOrder: number }>(plans: T[]): T[] {
   return [...plans].sort((left, right) => left.sortOrder - right.sortOrder);
 }
 
-export type PlanMatch =
-  | { status: "mapped"; key: string }
-  /** A known old name the owner has not mapped yet. */
-  | { status: "pending" }
-  /** Not a known name. The key is the lowest plan. */
-  | { status: "unknown"; key: string };
-
-export function matchPlan(raw: unknown, aliases: Map<string, string | null>, plans: PlanRow[]): PlanMatch {
-  const name = String(raw ?? "").trim().toLowerCase();
-  if (aliases.has(name)) {
-    const key = aliases.get(name);
-    return key ? { status: "mapped", key } : { status: "pending" };
-  }
+/** The plan of a workspace nobody pays for. */
+export function lowestPlanKey(plans: PlanRow[]): string {
   const lowest = sortPlans(plans.filter((plan) => plan.isActive))[0];
   if (!lowest) throw new Error("The plan catalog is empty");
-  return { status: "unknown", key: lowest.key };
+  return lowest.key;
 }
 
 /** The next plan up that fits the need, or null when none does. */
@@ -284,19 +273,6 @@ export function pauseReason(plan: Pick<PlanRow, "bouncePauseBps" | "complaintPau
     limit !== null && count >= minimum && count * 10_000 >= limit * Math.max(1, health.sent);
   if (over(health.complaints, plan.complaintPauseBps, MIN_COMPLAINTS)) return "complaints";
   return over(health.bounces, plan.bouncePauseBps, MIN_BOUNCES) ? "bounces" : null;
-}
-
-/** What a sign-in plan name does to a workspace. Null leaves the plan as it is. */
-export function planFromSignIn(input: { match: PlanMatch | null; raw: unknown; unpaidName: string; current: string | null; isNew: boolean; plans: PlanRow[] }): string | null {
-  const { match, plans } = input;
-  if (!match || match.status === "pending") return null;
-  const lowest = sortPlans(plans.filter((plan) => plan.isActive))[0]?.key ?? null;
-  if (match.status === "unknown") return input.isNew ? lowest : null;
-  const unpaid = Boolean(input.unpaidName) && String(input.raw ?? "").trim().toLowerCase() === input.unpaidName.trim().toLowerCase();
-  if (!unpaid) return match.key;
-  // The account service gives this name to accounts that never paid, so it must not hand out a paid plan.
-  if (input.isNew) return lowest;
-  return input.current === lowest ? null : match.key;
 }
 
 export type BillingPeriod = "monthly" | "yearly";

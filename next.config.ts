@@ -42,10 +42,31 @@ const securityHeaders = [
   },
 ];
 
+/**
+ * Only the checkout page may load Paddle, so nothing else in the app can reach
+ * a payment script. Its popups (3-D Secure, PayPal) need a softer opener rule.
+ */
+const PADDLE: Record<string, string> = {
+  "script-src": "https://cdn.paddle.com https://public.profitwell.com",
+  "style-src": "https://cdn.paddle.com https://sandbox-cdn.paddle.com",
+  "connect-src": "https://*.paddle.com https://*.profitwell.com",
+};
+const withPaddle = (policy: string) => [
+  ...policy.split("; ").map((rule) => { const extra = PADDLE[rule.split(" ")[0]]; return extra ? `${rule} ${extra}` : rule; }),
+  "frame-src https://buy.paddle.com https://sandbox-buy.paddle.com",
+].join("; ");
+const checkoutHeaders = securityHeaders.flatMap(({ key, value }) => {
+  if (key.startsWith("Content-Security-Policy")) return [{ key, value: withPaddle(value) }];
+  if (key === "Permissions-Policy") return [{ key, value: value.replace("payment=()", 'payment=(self "https://buy.paddle.com" "https://sandbox-buy.paddle.com")') }];
+  if (key === "Cross-Origin-Opener-Policy") return [{ key, value: "same-origin-allow-popups" }];
+  return [];
+});
+
 const nextConfig: NextConfig = {
   poweredByHeader: false,
   async headers() {
-    return [{ source: "/:path*", headers: securityHeaders }];
+    // For the same header the last match wins.
+    return [{ source: "/:path*", headers: securityHeaders }, { source: "/checkout", headers: checkoutHeaders }];
   },
 };
 

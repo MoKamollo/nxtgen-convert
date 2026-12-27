@@ -1,11 +1,14 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
-import { signBillingRequest, tierName } from "../src/lib/billing-client.ts";
+import { aiConnection, completeChat } from "../src/lib/ai.ts";
+import {
+  billingConfig, billingQuery, billingWorkspace, checkoutIsOpen, checkoutMessage, decidePlan, readBillingPlan, readCheckoutPolicy, readCheckoutSession, signBillingRequest,
+} from "../src/lib/billing-client.ts";
 import { ImportError, parseContactImport } from "../src/lib/contact-import.ts";
 import { appendToBody, marketingFooter, unsubscribeHeaders } from "../src/lib/marketing-email.ts";
 import {
-  apiFeature, featureError, limitError, matchPlan, needsJourneyOrchestration, normalizeBillingPeriod, pageUnlocked, pauseReason, planForLimit, planFromSignIn, planLimits, toPublicPlan,
+  apiFeature, featureError, limitError, lowestPlanKey, needsJourneyOrchestration, normalizeBillingPeriod, pageUnlocked, pauseReason, planForLimit, planLimits, toPublicPlan,
   type LimitMetric, type PlanRow,
 } from "../src/lib/plan-rules.ts";
 import { chooseSender, formatSender, normalizeDomain, parseSender } from "../src/lib/sender-address.ts";
@@ -85,18 +88,6 @@ test("sending pauses on high bounces or complaints, only on plans with that rule
   assert.equal(pauseReason(plan("starter"), { sent: 10, bounces: 10, complaints: 10 }), null);
 });
 
-test("a new account starts on Free, and nobody loses the plan they have", () => {
-  const read = (raw: string, current: string | null, isNew: boolean, status: "mapped" | "pending" | "unknown" = "mapped") =>
-    planFromSignIn({ match: status === "pending" ? { status } : { status, key: raw.toLowerCase() }, raw, unpaidName: "starter", current, isNew, plans });
-  assert.equal(read("Starter", null, true), "free");
-  assert.equal(read("Starter", "free", false), null);
-  assert.equal(read("Starter", "starter", false), "starter");
-  assert.equal(read("Growth", "free", false), "growth");
-  assert.equal(read("mystery", "growth", false, "unknown"), null);
-  assert.equal(read("mystery", null, true, "unknown"), "free");
-  assert.equal(read("old", "growth", false, "pending"), null);
-});
-
 test("a large import names the plan that really fits it, and a contract can change a limit", () => {
   assert.equal(planForLimit(plans, "starter", "contacts", 60_000)?.key, "agency");
   assert.equal(planLimits(plan("enterprise"), { contact_limit: 3_000_000 }).contacts, 3_000_000);
@@ -119,21 +110,94 @@ test("features follow the plan on the server and in the menu", () => {
   assert.equal(needsJourneyOrchestration([{ type: "send_email" }, { type: "condition" }]), true);
 });
 
-test("plan names map in one place, and unknown names fall to the lowest plan", () => {
-  const aliases = new Map<string, string | null>([["growth", "growth"], ["legacy", null]]);
-  assert.deepEqual(matchPlan(" Growth ", aliases, plans), { status: "mapped", key: "growth" });
-  assert.deepEqual(matchPlan("legacy", aliases, plans), { status: "pending" });
-  assert.deepEqual(matchPlan("mystery", aliases, plans), { status: "unknown", key: "free" });
+test("the lowest active plan is the free one, and billing periods have one spelling", () => {
+  assert.equal(lowestPlanKey(plans), "free");
   assert.equal(normalizeBillingPeriod("Annual"), "yearly");
   assert.equal(normalizeBillingPeriod("weekly"), null);
 });
 
-test("billing requests are signed and only this product's tier counts", () => {
-  const base = { secret: "s", method: "get", path: "/v1/plan", query: "workspace_id=1", timestamp: "1", nonce: "abcdefghijklmnop" };
-  assert.match(signBillingRequest(base), /^[0-9a-f]{64}$/);
-  assert.notEqual(signBillingRequest(base), signBillingRequest({ ...base, query: "workspace_id=2" }));
-  assert.equal(tierName("products.convergence.tier.growth", "convergence"), "growth");
-  assert.equal(tierName("products.seo.tier.agency", "convergence"), null);
+test("billing requests are signed exactly like the other products sign them", () => {
+  // Made with PHP: hash_hmac("sha256", implode("\n", ["GET", path, query, ts, nonce, hash("sha256", "")]), secret)
+  const base = { secret: "s".repeat(32), method: "get", path: "/v1/plan", query: "workspace_id=tenant-1", timestamp: "1700000000", nonce: "abcdefghijklmnop" };
+  assert.equal(signBillingRequest(base), "e408e3929199f23eb22e5f9a779b866e78f4a427b908c690a1bce56e38e1c475");
+  assert.notEqual(signBillingRequest(base), signBillingRequest({ ...base, body: "{}" }));
+  assert.equal(billingQuery({ b: "x y", a: "(1)~*" }), "a=%281%29~%2A&b=x%20y");
+});
+
+const live = { BILLING_MODE: "enforce", BILLING_BASE_URL: "https://billing.example/", BILLING_KEY_ID: "k", BILLING_KEY_SECRET: "s".repeat(32), PADDLE_CLIENT_TOKEN: "t" };
+test("checkout opens only in enforce mode with every setting present", () => {
+  assert.equal(billingConfig({}).mode, "off");
+  assert.equal(billingConfig({ BILLING_MODE: "on" }).mode, "off");
+  assert.equal(checkoutIsOpen(billingConfig(live)), true);
+  for (const change of [{ BILLING_MODE: "managed" }, { BILLING_MODE: "shadow" }, { PADDLE_CLIENT_TOKEN: "" }, { BILLING_KEY_SECRET: "short" }, { BILLING_BASE_URL: "http://billing.example" }]) {
+    assert.equal(checkoutIsOpen(billingConfig({ ...live, ...change })), false, JSON.stringify(change));
+  }
+  assert.equal(billingConfig({ BILLING_TIMEOUT_SECONDS: "90" }).timeoutMs, 5_000);
+  assert.equal(billingConfig({}).paddleEnvironment, "sandbox");
+});
+
+test("only a clear answer from billing counts as a plan", () => {
+  const keys = plans.map((row) => row.key);
+  const read = (status: number, body: Record<string, unknown>) => readBillingPlan({ status, body }, keys);
+  assert.deepEqual(read(200, { top_tier: "products.convergence.tier.growth", billing_managed: true }), { plan: "growth", managed: true });
+  assert.deepEqual(read(200, { top_tier: null, billing_managed: true }), { plan: null, managed: true });
+  assert.deepEqual(read(403, { error: "WORKSPACE_NOT_LINKED" }), { plan: null, managed: false });
+  assert.equal(read(403, { error: "BAD_SIGNATURE" }), null);
+  assert.equal(read(200, { top_tier: "products.seo_center.tier.agency" }), null);
+  assert.equal(read(200, { top_tier: "products.convergence.tier.mystery" }), null);
+  assert.equal(read(503, {}), null);
+  assert.equal(readBillingPlan(null, keys), null);
+});
+
+test("each billing mode changes only what it may", () => {
+  const paid = { plan: "growth", managed: true }, none = { plan: null, managed: false };
+  const decide = (mode: "off" | "shadow" | "managed" | "enforce", view: typeof paid | typeof none | null, source = "space") => decidePlan({ mode, view, source, freePlan: "free" });
+  assert.deepEqual(decide("off", paid), {});
+  assert.deepEqual(decide("shadow", paid), {});
+  assert.deepEqual(decide("enforce", paid), { save: "growth" });
+  assert.deepEqual(decide("enforce", none), { save: "free" });
+  assert.deepEqual(decide("enforce", null, "billing"), {}, "an outage keeps the last known plan");
+  assert.deepEqual(decide("enforce", none, "manual"), {}, "a plan set by hand stays");
+  assert.deepEqual(decide("managed", none), {}, "an old workspace without a subscription is left alone");
+  assert.deepEqual(decide("managed", paid), { save: "growth" });
+  assert.deepEqual(decide("managed", none, "billing"), { save: "free" });
+  assert.deepEqual(decide("managed", null, "billing"), { use: "free" });
+});
+
+test("checkout refuses a wrong price, environment or policy link", () => {
+  const tenant = "a".repeat(32);
+  assert.deepEqual(billingWorkspace("org-1", tenant), { workspaceId: `tenant-${tenant}`, tenantId: tenant });
+  assert.deepEqual(billingWorkspace("org-1", "not-hex"), { workspaceId: "org-1", tenantId: "" });
+  const expected = { period: "monthly" as const, amountCents: 4900, currency: "USD", environment: "sandbox" };
+  const body = { billing_period: "monthly", amount_minor_units: 4900, currency: "USD", environment: "sandbox", provider_price_id: "pri_1", custom_data: { intent_token: "i" } };
+  assert.deepEqual(readCheckoutSession({ status: 201, body }, expected), { priceId: "pri_1", customData: { intent_token: "i" } });
+  assert.deepEqual(readCheckoutSession({ status: 201, body: { ...body, amount_minor_units: 9900 } }, expected), { error: "OFFER_PRICE_MISMATCH" });
+  assert.deepEqual(readCheckoutSession({ status: 201, body: { ...body, environment: "live" } }, expected), { error: "ENVIRONMENT_MISMATCH" });
+  assert.deepEqual(readCheckoutSession({ status: 409, body: { error: "OFFER_INACTIVE" } }, expected), { error: "OFFER_INACTIVE" });
+  assert.deepEqual(readCheckoutSession(null, expected), { error: "BILLING_UNAVAILABLE" });
+  for (const code of ["OFFER_INACTIVE", "WORKSPACE_LINK_CONFLICT", "POLICY_ACCEPTANCE_REQUIRED"]) assert.notEqual(checkoutMessage(code), checkoutMessage("SOMETHING_ELSE"));
+  const links = { termsUrl: "https://a.example/terms", refundUrl: "https://a.example/refund" };
+  const policy = { revision: "f".repeat(64), terms_url: links.termsUrl, refund_url: links.refundUrl };
+  assert.equal(readCheckoutPolicy({ status: 200, body: policy }, links)?.revision, policy.revision);
+  assert.equal(readCheckoutPolicy({ status: 200, body: { ...policy, refund_url: "https://b.example" } }, links), null);
+});
+
+test("customers use OpenAI, listed workspaces use Groq, and a missing key never switches provider", async (context) => {
+  const env = { OPENAI_API_KEY: "o", OPENAI_MODEL: "small", GROQ_API_KEY: "g", GROQ_MODEL: "openai/gpt-oss-120b", AI_GROQ_WORKSPACE_IDS: "owner-1, OWNER-2" };
+  assert.equal(aiConnection("customer", env)?.provider, "openai");
+  assert.equal(aiConnection("owner-2", env)?.provider, "groq");
+  assert.equal(aiConnection("customer", { ...env, OPENAI_API_KEY: "" }), null);
+  assert.equal(aiConnection("customer", { ...env, OPENAI_MODEL: undefined }), null);
+  assert.equal(aiConnection("owner-1", { ...env, GROQ_API_KEY: "" }), null);
+  assert.equal(aiConnection("customer", { ...env, AI_PROVIDER_DEFAULT: "other" }), null);
+  const answers = [new Response(JSON.stringify({ choices: [{ message: { content: "Hello" } }] })), new Response(JSON.stringify({ choices: [{ message: { content: "" } }] })), new Response(JSON.stringify({ error: { code: "invalid_api_key", message: "key o is wrong" } }), { status: 401 })];
+  const sent: string[] = [];
+  context.mock.method(globalThis, "fetch", async (_url: string, init: RequestInit) => { sent.push(String(init.body)); return answers.shift()!; });
+  const connection = aiConnection("customer", env)!;
+  assert.equal(await completeChat(connection, { messages: [{ role: "user", content: "Hi" }], maxTokens: 10, json: true }), "Hello");
+  assert.deepEqual(JSON.parse(sent[0]), { model: "small", messages: [{ role: "user", content: "Hi" }], max_completion_tokens: 10, response_format: { type: "json_object" } });
+  await assert.rejects(completeChat(connection, { messages: [], maxTokens: 10 }), /empty answer/);
+  await assert.rejects(completeChat(connection, { messages: [], maxTokens: 10 }), /^Error: openai answered 401 \(invalid_api_key\)$/);
 });
 
 test("an unverified address never becomes the sender", () => {

@@ -27,8 +27,6 @@ const SETTINGS = {
   spaceGoogleOauthPath: ["space_google_oauth_path", "SPACE_GOOGLE_OAUTH_PATH"],
   spaceVerifyTokenPath: ["space_verify_token_path", "SPACE_VERIFY_TOKEN_PATH"],
   spaceProductKey: ["space_product_key", "SPACE_PRODUCT_KEY"],
-  spaceUnpaidPlan: ["space_unpaid_plan", "SPACE_UNPAID_PLAN"],
-  spaceBillingUrl: ["space_billing_url", "SPACE_BILLING_URL"],
   spaceSecurityUrl: ["space_security_url", "SPACE_SECURITY_URL"],
   logoOnDark: ["logo_on_dark", "LOGO_ON_DARK"],
   logoOnLight: ["logo_on_light", "LOGO_ON_LIGHT"],
@@ -85,7 +83,7 @@ export async function spaceUrl(endpoint: SpaceEndpoint): Promise<string> {
 /** What the browser may see. */
 export type PublicConfig = Pick<AppConfig,
   "brandName" | "marketingUrl" | "contactUrl" | "supportEmail" | "termsUrl" | "privacyUrl" | "refundUrl" | "refundDays" | "commandCenterUrl" | "logoOnDark" | "logoOnLight" | "authBackground">
-  & { securityUrl: string; billingPortalUrl: string };
+  & { securityUrl: string };
 
 export async function getPublicConfig(): Promise<PublicConfig> {
   const config = await getAppConfig();
@@ -103,6 +101,5 @@ export async function getPublicConfig(): Promise<PublicConfig> {
     logoOnLight: config.logoOnLight,
     authBackground: config.authBackground,
     securityUrl: config.spaceSecurityUrl,
-    billingPortalUrl: config.spaceBillingUrl,
   };
 }

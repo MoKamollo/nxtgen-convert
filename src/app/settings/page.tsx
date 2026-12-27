@@ -404,7 +404,7 @@ export default function SettingsPage() {
                             {(orgForm.name || "O").charAt(0).toUpperCase()}
                           </span>
                         </div>
-                        <p className="text-xs text-surface-500">Workspace identity uses the saved organization name.</p>
+                        <div className="min-w-0"><p className="text-xs text-surface-500">Workspace identity uses the saved organization name.</p>{session?.org && <p className="mt-1 break-all text-xs text-surface-500">Workspace ID: <span className="font-mono text-surface-300">{session.org.id}</span></p>}</div>
                       </div>
                       <Input label="Organization Name" value={orgForm.name} onChange={e => setOrgForm(f => ({ ...f, name: e.target.value }))} />
                       <Input label="Website" type="url" value={orgForm.website} onChange={e => setOrgForm(f => ({ ...f, website: e.target.value }))} placeholder="https://yourcompany.com" />

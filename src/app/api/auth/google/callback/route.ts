@@ -62,7 +62,6 @@ export async function GET(request: NextRequest) {
       email: String(spaceData.user.email ?? googleUser.email),
       name: String(spaceData.user.name ?? googleUser.name ?? googleUser.email),
       role: spaceData.user.role,
-      plan: spaceData.user.plan,
     }, { ip: clientIp(request), userAgent: request.headers.get("user-agent") ?? "unknown" });
     if (!(await hasTermsAcceptance(payload.userId))) {
       const [plan, period] = (request.cookies.get("oauth_plan")?.value ?? "").split(".");

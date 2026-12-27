@@ -35,7 +35,6 @@ export async function GET(request: NextRequest) {
       email: String(user.email),
       name: String(user.name ?? user.email),
       role: user.role,
-      plan: user.plan,
     }, { ip, userAgent });
 
     const token = await signSession(payload);

@@ -2,9 +2,6 @@ import { randomUUID } from "crypto";
 import { and, eq, isNull, or, sql } from "drizzle-orm";
 import { db } from "@/db";
 import { authSessions, organizationMemberships, organizations, users } from "@/db/schema";
-import { getAppConfig } from "@/lib/app-config";
-import { getPlanCatalog, resolvePlan } from "@/lib/plan-catalog";
-import { planFromSignIn } from "@/lib/plan-rules";
 import { claimTermsAcceptance } from "@/lib/terms-acceptance";
 import { hashSensitive } from "@/lib/request-security";
 import { SESSION_TTL_SECONDS, type SessionPayload } from "@/lib/session";
@@ -28,13 +25,17 @@ function slugFor(externalTenantId: string): string {
   return `${base}-${randomUUID().slice(0, 8)}`;
 }
 
+/**
+ * The account service also returns a plan. It is left out on purpose: that field
+ * says Starter for everyone. New workspaces start on the column default (Free),
+ * and only billing or the owner changes a plan after that.
+ */
 export interface SpaceIdentity {
   externalUserId: string;
   externalTenantId: string;
   email: string;
   name: string;
   role: unknown;
-  plan: unknown;
 }
 
 export async function provisionAuthenticatedSession(
@@ -46,10 +47,6 @@ export async function provisionAuthenticatedSession(
   }
   const normalizedEmail = identity.email.trim().toLowerCase();
   const externalRole = mapRole(identity.role);
-  const hasPlan = Boolean(String(identity.plan ?? "").trim());
-  const match = hasPlan ? await resolvePlan(identity.plan) : null;
-  const [{ plans }, { spaceUnpaidPlan }] = await Promise.all([getPlanCatalog(), getAppConfig()]);
-  const signInPlan = (current: string | null, isNew: boolean) => planFromSignIn({ match, raw: identity.plan, unpaidName: spaceUnpaidPlan, current, isNew, plans });
 
   const payload = await db.transaction(async (tx) => {
     let [organization] = await tx.select().from(organizations)
@@ -64,22 +61,16 @@ export async function provisionAuthenticatedSession(
     }
     let organizationCreated = false;
     if (!organization) {
-      const planKey = signInPlan(null, true);
       [organization] = await tx.insert(organizations).values({
         ...(UUID_RE.test(identity.externalTenantId) ? { id: identity.externalTenantId } : {}),
         name: `${identity.name}'s Workspace`,
         slug: slugFor(identity.externalTenantId),
         spaceTenantId: identity.externalTenantId,
-        ...(planKey ? { planKey } : {}),
       }).returning();
       organizationCreated = true;
     } else {
-      // A plan set by hand or by the billing service outranks the one from sign-in,
-      // and an old name the owner has not mapped yet never changes a workspace.
-      const planKey = organization.planSource === "space" ? signInPlan(organization.planKey, false) : null;
       [organization] = await tx.update(organizations).set({
         spaceTenantId: identity.externalTenantId,
-        ...(planKey ? { planKey, planCheckedAt: new Date() } : {}),
         updatedAt: new Date(),
       }).where(eq(organizations.id, organization.id)).returning();
     }

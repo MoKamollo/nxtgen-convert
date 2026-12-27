@@ -9,13 +9,15 @@ import { apiFetch, apiUrl } from "@/lib/org";
 import type { BillingPeriod, PublicPlan } from "@/lib/plan-rules";
 import { cn } from "@/lib/utils";
 
-type BillingPlan = PublicPlan & { current: boolean; selectUrl: { monthly: string | null; yearly: string | null } | null };
+type BillingPlan = PublicPlan & { current: boolean };
 type Billing = {
   plan: { key: string | null; name: string; contactSales: boolean };
   usage: Array<{ metric: string; label: string; used: number; limit: number | null }>;
   plans: BillingPlan[];
   pendingChoice: { key: string; name: string; billingPeriod: BillingPeriod } | null;
-  portalUrl: string | null;
+  /** This workspace can pay online now. */
+  checkoutOpen: boolean;
+  paidOnline: boolean;
   contactUrl: string | null;
   supportEmail: string | null;
   refund: { days: number | null; url: string } | null;
@@ -39,10 +41,13 @@ function Usage({ row, contactSales }: { row: Billing["usage"][number]; contactSa
   );
 }
 
-function PlanCard({ plan, period, contactUrl }: { plan: BillingPlan; period: BillingPeriod; contactUrl: string | null }) {
+/** A full page load, because only the checkout page may load the payment form. */
+const goToCheckout = (plan: string, period: BillingPeriod) => window.location.assign(`/checkout?${new URLSearchParams({ plan, billing_period: period })}`);
+
+function PlanCard({ plan, period, contactUrl, checkoutOpen, upgrade }: { plan: BillingPlan; period: BillingPeriod; contactUrl: string | null; checkoutOpen: boolean; upgrade: boolean }) {
   const price = period === "yearly" ? plan.yearlyPricePerMonth : plan.monthlyPrice;
   const free = plan.monthlyPrice === 0;
-  const target = plan.contactSales ? contactUrl : plan.selectUrl?.[period] ?? contactUrl;
+  const buyOnline = checkoutOpen && !plan.contactSales;
   return (
     <div className={cn("flex flex-col rounded-xl border p-4", plan.current ? "border-brand-500 bg-brand-500/5" : "border-surface-800 bg-surface-950")}>
       <div className="flex items-center justify-between gap-2"><p className="text-sm font-semibold text-surface-100">{plan.name}</p>{plan.current && <Badge variant="purple" size="sm">Current</Badge>}</div>
@@ -56,8 +61,8 @@ function PlanCard({ plan, period, contactUrl }: { plan: BillingPlan; period: Bil
       <div className="mt-auto pt-4">
         {plan.current
           ? <p className="flex h-9 items-center justify-center gap-1.5 text-xs text-surface-400"><Check size={13} />Your plan</p>
-          : free ? <p className="flex min-h-9 items-center justify-center text-center text-xs text-surface-400">To move to {plan.name}, cancel your paid plan</p>
-          : <Button fullWidth variant={plan.contactSales ? "outline" : "primary"} disabled={!target} onClick={() => target && open(target)}>{plan.contactSales || !plan.selectUrl?.[period] ? "Contact us" : "Select plan"}</Button>}
+          : free ? <p className="flex min-h-9 items-center justify-center text-center text-xs text-surface-400">To move to {plan.name}, contact us</p>
+          : <Button fullWidth variant={plan.contactSales ? "outline" : "primary"} disabled={!buyOnline && !contactUrl} onClick={() => buyOnline ? goToCheckout(plan.key, period) : contactUrl && open(contactUrl)}>{plan.contactSales ? "Contact Sales" : buyOnline ? "Select plan" : upgrade ? "Contact us to upgrade" : "Contact us to change"}</Button>}
       </div>
     </div>
   );
@@ -70,6 +75,7 @@ export function BillingSection() {
   const [showPlans, setShowPlans] = useState(false);
   const [period, setPeriod] = useState<BillingPeriod>("monthly");
   const sessionPlan = session?.org?.plan;
+  const canPay = session?.role === "owner" || session?.role === "admin";
 
   const load = useCallback(async () => {
     setError("");
@@ -93,7 +99,7 @@ export function BillingSection() {
       {error ? <ErrorState message={error} retry={load} /> : !billing ? <LoadingState /> : <>
         {billing.pendingChoice && (
           <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-brand-500/30 bg-brand-500/10 p-4">
-            <p className="text-xs leading-5 text-surface-200">You chose the {billing.pendingChoice.name} plan when you signed up. Finish the payment to switch it on.</p>
+            <p className="text-xs leading-5 text-surface-200">You chose the {billing.pendingChoice.name} plan when you signed up. {billing.checkoutOpen ? "Finish the payment to switch it on." : "Contact us to switch it on."}</p>
             <Button size="sm" variant="primary" onClick={() => setShowPlans(true)}>Continue</Button>
           </div>
         )}
@@ -107,9 +113,8 @@ export function BillingSection() {
         <div className="rounded-xl border border-surface-800 bg-surface-900/50 p-5">
           <h3 className="flex items-center gap-2 text-sm font-semibold text-surface-200"><CreditCard size={15} className="text-surface-500" />Payment and invoices</h3>
           <p className="mt-2 text-xs leading-5 text-surface-400">
-            {billing.portalUrl ? "Cards, invoices and cancellation are managed in your billing account." : <>To change your payment details, {billing.supportEmail ? <>email <a className="text-brand-400 hover:text-brand-300" href={`mailto:${billing.supportEmail}`}>{billing.supportEmail}</a>.</> : "contact support."}</>}
+            {billing.paidOnline ? "Your receipt email from Paddle has the links to update your card, see invoices or cancel. A cancelled plan stays on until the end of the paid period, then moves to Free. Your data is kept." : <>For questions about payments, {billing.supportEmail ? <>email <a className="text-brand-400 hover:text-brand-300" href={`mailto:${billing.supportEmail}`}>{billing.supportEmail}</a>.</> : "contact support."}</>}
           </p>
-          {billing.portalUrl && <Button className="mt-3" variant="outline" onClick={() => open(billing.portalUrl!)}>Open billing portal</Button>}
         </div>
         <Modal open={showPlans} onClose={() => setShowPlans(false)} title="Change plan" width="max-w-6xl">
           <div className="space-y-4 p-5">
@@ -119,7 +124,7 @@ export function BillingSection() {
                 return <button key={value} aria-pressed={period === value} onClick={() => setPeriod(value)} className={cn("rounded-md px-3 py-1.5 text-xs font-medium", period === value ? "bg-brand-500 text-white" : "text-surface-400")}>{value === "monthly" ? "Monthly" : saving ? `Yearly, save ${saving}%` : "Yearly"}</button>;
               })}
             </div>
-            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-5">{billing.plans.map((plan) => <PlanCard key={plan.key} plan={plan} period={period} contactUrl={billing.contactUrl} />)}</div>
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-5">{billing.plans.map((plan, index) => <PlanCard key={plan.key} plan={plan} period={period} contactUrl={billing.contactUrl} checkoutOpen={billing.checkoutOpen && canPay} upgrade={index > billing.plans.findIndex((row) => row.current)} />)}</div>
             {billing.refund && <p className="text-xs text-surface-400">{billing.refund.days ? `${billing.refund.days} day refund window. ` : ""}<a className="text-brand-400 hover:text-brand-300" href={billing.refund.url} target="_blank" rel="noopener noreferrer">Refund and Cancellation Policy</a></p>}
           </div>
         </Modal>

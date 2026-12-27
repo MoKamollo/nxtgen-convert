@@ -55,7 +55,6 @@ export async function POST(request: NextRequest) {
       email: String(spaceData.user.email ?? email),
       name: String(spaceData.user.name ?? email),
       role: spaceData.user.role,
-      plan: spaceData.user.plan,
     }, { ip, userAgent });
 
     const token = await signSession(payload);

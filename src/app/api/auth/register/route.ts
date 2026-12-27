@@ -57,7 +57,6 @@ export async function POST(request: NextRequest) {
       email: String(regData.user.email ?? email),
       name: String(regData.user.name ?? name),
       role: regData.user.role,
-      plan: regData.user.plan,
     }, { ip, userAgent });
     const token = await signSession(payload);
     const response = NextResponse.json({ ok: true, redirect: "/dashboard" });

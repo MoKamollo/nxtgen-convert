@@ -1,12 +1,12 @@
 import { and, eq } from "drizzle-orm";
-import { NextRequest, NextResponse } from "next/server";
+import { after, NextRequest, NextResponse } from "next/server";
 import { db } from "@/db";
 import { organizationMemberships, organizations, users } from "@/db/schema";
 import { withApiGuard } from "@/lib/api-guard";
 import { getPublicConfig } from "@/lib/app-config";
 import { getEntitlements } from "@/lib/entitlements";
 import { FEATURE_LABELS, planForFeature } from "@/lib/plan-rules";
-import { refreshPlan } from "@/lib/plan-refresh";
+import { comparePlanInShadow } from "@/lib/plan-refresh";
 
 function isTimeZone(value: unknown): boolean {
   try { return Boolean(new Intl.DateTimeFormat("en-US", { timeZone: String(value) })); } catch { return false; }
@@ -34,8 +34,7 @@ async function GETHandler(request: NextRequest) {
     .where(and(eq(organizationMemberships.organizationId, tenantId), eq(organizationMemberships.userId, userId)))
     .limit(1);
   if (!row) return NextResponse.json({ error: "User membership not found" }, { status: 404 });
-  // Loaded once per page load, so this is where a session picks up a changed plan.
-  await refreshPlan(tenantId);
+  after(() => comparePlanInShadow(tenantId));
   const [entitlements, app] = await Promise.all([getEntitlements(tenantId), getPublicConfig()]);
   const lockedFeatures = Object.fromEntries(Object.keys(FEATURE_LABELS)
     .filter((feature) => !entitlements.features.includes(feature))
