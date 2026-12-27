@@ -11,6 +11,7 @@ import {
   apiFeature, featureError, limitError, lowestPlanKey, needsJourneyOrchestration, normalizeBillingPeriod, pageUnlocked, pauseReason, planForLimit, planLimits, toPublicPlan,
   type LimitMetric, type PlanRow,
 } from "../src/lib/plan-rules.ts";
+import { invalidContactValue } from "../src/lib/identity-values.ts";
 import { withoutDatabaseText } from "../src/lib/safe-error.ts";
 import { chooseSender, formatSender, normalizeDomain, parseSender } from "../src/lib/sender-address.ts";
 
@@ -246,4 +247,11 @@ test("database text never reaches a customer", async () => {
   assert.doesNotMatch(await cleaned.text(), /Failed query|a@x\.example/);
   const normal = Response.json({ error: "Name is required" }, { status: 400 });
   assert.equal(await withoutDatabaseText(normal), normal);
+});
+
+test("a mistyped email or phone number is explained", () => {
+  assert.equal(invalidContactValue({ email: "a@x.example", phone: "+1 555 010 0000" }), null);
+  assert.equal(invalidContactValue({ email: "", phone: null }), null);
+  assert.match(String(invalidContactValue({ email: "nope" })), /email/);
+  assert.match(String(invalidContactValue({ phone: "12" })), /phone/);
 });

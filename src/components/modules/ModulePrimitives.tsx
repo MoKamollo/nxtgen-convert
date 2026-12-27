@@ -28,7 +28,7 @@ export function SearchField({ value, onChange, placeholder = "Search..." }: { va
 }
 
 export function FilterTabs({ value, onChange, options }: { value: string; onChange: (value: string) => void; options: Array<{ value: string; label: string; count?: number }> }) {
-  return <div className="flex max-w-full items-center gap-1 overflow-x-auto rounded-lg border border-surface-800 bg-surface-900/60 p-1">{options.map(option => <button key={option.value} onClick={() => onChange(option.value)} className={cn("rounded-md px-3 py-1.5 text-xs transition-colors", value === option.value ? "bg-surface-700 text-surface-100" : "text-surface-500 hover:text-surface-300")}>{option.label}{option.count !== undefined && <span className="ml-1 text-[10px] opacity-70">{option.count}</span>}</button>)}</div>;
+  return <div className="flex max-w-full items-center gap-1 overflow-x-auto rounded-lg border border-surface-800 bg-surface-900/60 p-1">{options.map(option => <button key={option.value} onClick={() => onChange(option.value)} className={cn("shrink-0 whitespace-nowrap rounded-md px-3 py-1.5 text-xs transition-colors", value === option.value ? "bg-surface-700 text-surface-100" : "text-surface-500 hover:text-surface-300")}>{option.label}{option.count !== undefined && <span className="ml-1 text-[10px] opacity-70">{option.count}</span>}</button>)}</div>;
 }
 
 export function LoadingState() { return <div className="flex items-center justify-center py-20"><Loader2 size={22} className="animate-spin text-surface-500" /></div>; }
