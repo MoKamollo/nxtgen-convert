@@ -65,6 +65,9 @@ requireTogether(
   ["RESEND_API_KEY", "RESEND_WEBHOOK_SECRET", "EMAIL_FROM"],
   "Resend email",
 );
+const SES = ["SES_REGION", "SES_ACCESS_KEY_ID", "SES_SECRET_ACCESS_KEY", "SES_CONFIGURATION_SET", "SES_SNS_TOPIC_ARN"];
+requireTogether([...SES, "SES_FROM"], [...SES, "QSTASH_TOKEN"], "Amazon SES email");
+if (process.env.SES_ENDPOINT && process.env.NODE_ENV === "production") errors.push("SES_ENDPOINT is for tests only");
 requireTogether(
   ["QSTASH_TOKEN", "QSTASH_CURRENT_SIGNING_KEY", "QSTASH_NEXT_SIGNING_KEY"],
   ["QSTASH_TOKEN", "QSTASH_CURRENT_SIGNING_KEY", "QSTASH_NEXT_SIGNING_KEY"],

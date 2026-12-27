@@ -29,6 +29,7 @@ const PUBLIC = [
   "/api/public",
   "/api/integrations/stripe/webhook",
   "/api/integrations/resend/webhook",
+  "/api/integrations/ses/webhook",
   "/api/cron",
   "/survey",
   "/api/nps/submit",
