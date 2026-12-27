@@ -3,7 +3,7 @@ import { AppLayout } from "@/components/layout/AppLayout";
 import { Card } from "@/components/ui/Card";
 import { Button } from "@/components/ui/Button";
 import { cn } from "@/lib/utils";
-import { apiFetch, apiUrl } from "@/lib/org";
+import { apiChange, apiFetch, apiUrl } from "@/lib/org";
 import { Plus, CheckSquare, Clock, CheckCircle2, X, Loader2 } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 
@@ -40,16 +40,12 @@ export default function TasksPage() {
 
   const toggleDone = async (task: Task) => {
     const newStatus = task.status === "completed" ? "todo" : "completed";
-    await apiFetch(apiUrl(`/api/tasks/${task.id}`), {
-      method: "PATCH",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ status: newStatus }),
-    });
+    if (!(await apiChange(`/api/tasks/${task.id}`, "PATCH", { status: newStatus }))) return;
     setTasks(prev => prev.map(t => t.id === task.id ? { ...t, status: newStatus } : t));
   };
 
   const handleDelete = async (id: string) => {
-    await apiFetch(apiUrl(`/api/tasks/${id}`), { method: "DELETE" });
+    if (!(await apiChange(`/api/tasks/${id}`, "DELETE"))) return;
     setTasks(prev => prev.filter(t => t.id !== id));
   };
 

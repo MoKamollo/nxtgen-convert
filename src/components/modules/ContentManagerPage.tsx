@@ -16,7 +16,7 @@ import {
   textareaClass,
   Toast,
 } from "@/components/modules/ModulePrimitives";
-import { apiFetch, apiUrl } from "@/lib/org";
+import { apiChange, apiFetch, apiUrl } from "@/lib/org";
 import { Edit3, Eye, FileText, Plus } from "lucide-react";
 import { useCallback, useEffect, useMemo, useState } from "react";
 type Item = {
@@ -153,7 +153,7 @@ export function ContentManagerPage({ config }: { config: Config }) {
     await load();
   };
   const del = async (id: string) => {
-    await apiFetch(apiUrl(`${config.api}/${id}`), { method: "DELETE" });
+    if (!(await apiChange(`${config.api}/${id}`, "DELETE"))) return;
     setToast("Deleted");
     await load();
   };

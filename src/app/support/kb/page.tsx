@@ -15,7 +15,7 @@ import {
   textareaClass,
   Toast,
 } from "@/components/modules/ModulePrimitives";
-import { apiFetch, apiUrl } from "@/lib/org";
+import { apiChange, apiFetch, apiUrl } from "@/lib/org";
 import { BookOpen, Edit3, Eye, Plus, ThumbsDown, ThumbsUp } from "lucide-react";
 import { Suspense, useCallback, useEffect, useMemo, useState } from "react";
 import { useSearchParams } from "next/navigation";
@@ -140,7 +140,7 @@ function KnowledgeBaseInner() {
     await load();
   };
   const del = async (id: string) => {
-    await apiFetch(apiUrl(`/api/kb-articles/${id}`), { method: "DELETE" });
+    if (!(await apiChange(`/api/kb-articles/${id}`, "DELETE"))) return;
     setToast("Article deleted");
     await load();
   };

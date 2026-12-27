@@ -16,7 +16,7 @@ import {
   StatusBadge,
   Toast,
 } from "@/components/modules/ModulePrimitives";
-import { apiFetch, apiUrl } from "@/lib/org";
+import { apiChange, apiFetch, apiUrl } from "@/lib/org";
 import {
   BadgeDollarSign,
   Copy,
@@ -146,7 +146,7 @@ export default function AffiliatePage() {
     await load();
   };
   const del = async (id: string) => {
-    await apiFetch(apiUrl(`/api/affiliates/${id}`), { method: "DELETE" });
+    if (!(await apiChange(`/api/affiliates/${id}`, "DELETE"))) return;
     setToast("Affiliate removed");
     await load();
   };

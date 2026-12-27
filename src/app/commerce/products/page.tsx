@@ -4,7 +4,7 @@ import { Card } from "@/components/ui/Card";
 import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import { formatCurrency, cn } from "@/lib/utils";
-import { apiFetch, apiUrl } from "@/lib/org";
+import { apiChange, apiFetch, apiUrl } from "@/lib/org";
 import {
   Plus, Search, ShoppingBag, DollarSign, Package,
   RefreshCcw, Trash2, Loader2, X, ToggleLeft, ToggleRight,
@@ -70,16 +70,13 @@ export default function ProductsPage() {
   }
 
   async function toggleActive(p: Product) {
+    if (!(await apiChange(`/api/products/${p.id}`, "PATCH", { isActive: !p.isActive }))) return;
     setProducts(prev => prev.map(x => x.id === p.id ? { ...x, isActive: !x.isActive } : x));
-    await apiFetch(apiUrl(`/api/products/${p.id}`), {
-      method: "PATCH", headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ isActive: !p.isActive }),
-    });
   }
 
   async function handleDelete(id: string) {
+    if (!(await apiChange(`/api/products/${id}`, "DELETE"))) return;
     setProducts(prev => prev.filter(p => p.id !== id));
-    await apiFetch(apiUrl(`/api/products/${id}`), { method: "DELETE" });
   }
 
   return (

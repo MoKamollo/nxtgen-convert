@@ -62,11 +62,19 @@ const checkoutHeaders = securityHeaders.flatMap(({ key, value }) => {
   return [];
 });
 
+/** Loaded by customers' own websites and by email programs, so other origins must be allowed to read them. */
+const EMBEDDABLE = ["/forms/:id.js", "/api/forms/:id/embed", "/api/track/open"];
+const embeddableHeaders = [{ key: "Cross-Origin-Resource-Policy", value: "cross-origin" }];
+
 const nextConfig: NextConfig = {
   poweredByHeader: false,
+  async rewrites() {
+    // The address in the embed code that customers paste into their website.
+    return [{ source: "/forms/:id.js", destination: "/api/forms/:id/embed" }];
+  },
   async headers() {
     // For the same header the last match wins.
-    return [{ source: "/:path*", headers: securityHeaders }, { source: "/checkout", headers: checkoutHeaders }];
+    return [{ source: "/:path*", headers: securityHeaders }, { source: "/checkout", headers: checkoutHeaders }, ...EMBEDDABLE.map((source) => ({ source, headers: embeddableHeaders }))];
   },
 };
 

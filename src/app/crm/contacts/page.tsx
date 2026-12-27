@@ -7,7 +7,7 @@ import { Button } from "@/components/ui/Button";
 import { Avatar } from "@/components/ui/Avatar";
 import { ConfirmAction, Toast } from "@/components/modules/ModulePrimitives";
 import { formatCurrency, timeAgo, cn } from "@/lib/utils";
-import { apiFetch, apiUrl } from "@/lib/org";
+import { apiChange, apiFetch, apiUrl } from "@/lib/org";
 import {
   Search, Plus, Download, Upload,
   Mail, Phone,
@@ -128,7 +128,7 @@ function ContactsPageInner() {
   };
 
   const handleDelete = async (id: string) => {
-    await apiFetch(apiUrl(`/api/contacts/${id}`), { method: "DELETE" });
+    if (!(await apiChange(`/api/contacts/${id}`, "DELETE"))) return;
     setAllContacts(prev => prev.filter(c => c.id !== id));
   };
 

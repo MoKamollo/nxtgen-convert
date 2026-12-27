@@ -5,7 +5,7 @@ import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import { Input, Select } from "@/components/ui/Input";
 import { cn } from "@/lib/utils";
-import { apiFetch, apiUrl } from "@/lib/org";
+import { apiChange, apiFetch, apiUrl } from "@/lib/org";
 import { Send,
   User, Building2, Shield, Bell, Key, Plug, CreditCard,
   Palette, Code, Users, Check, Zap, Mail, MessageSquare,
@@ -300,7 +300,7 @@ export default function SettingsPage() {
   }
 
   async function handleRemoveMember(memberId: string) {
-    await apiFetch(apiUrl(`/api/team/${memberId}`), { method: "DELETE" });
+    if (!(await apiChange(`/api/team/${memberId}`, "DELETE"))) return;
     setOrgData(null);
   }
 
@@ -321,7 +321,7 @@ export default function SettingsPage() {
   }
 
   async function handleDeleteSpend(id: string) {
-    await apiFetch(apiUrl(`/api/marketing-spend/${id}`), { method: "DELETE" });
+    if (!(await apiChange(`/api/marketing-spend/${id}`, "DELETE"))) return;
     setSpendRows(prev => prev.filter(r => r.id !== id));
   }
 

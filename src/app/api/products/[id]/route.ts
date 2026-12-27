@@ -32,7 +32,11 @@ async function DELETEHandler(request: NextRequest, { params }: { params: Promise
     const { id } = await params;
     await db.delete(products).where(and(eq(products.id, id), eq(products.organizationId, orgId)));
     return NextResponse.json({ ok: true });
-  } catch {
+  } catch (error) {
+    // 23503: a subscription or an order still points at it.
+    if ((error as { cause?: { code?: string } }).cause?.code === "23503") {
+      return NextResponse.json({ error: "This product is used by a subscription or an order, so it cannot be deleted. Make it inactive instead." }, { status: 409 });
+    }
     return NextResponse.json({ error: "Failed to delete product" }, { status: 500 });
   }
 }

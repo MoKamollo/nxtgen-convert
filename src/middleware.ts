@@ -41,6 +41,7 @@ const PUBLIC = [
 function isPublicPath(pathname: string): boolean {
   return PUBLIC.some((path) => pathname.startsWith(path))
     || /^\/api\/forms\/[^/]+\/(submit|embed)$/.test(pathname)
+    || /^\/forms\/[^/]+\.js$/.test(pathname)
     || /^\/api\/broadcasts\/[^/]+\/dispatch$/.test(pathname)
     || /^\/api\/automation\/resume\/[^/]+$/.test(pathname);
 }

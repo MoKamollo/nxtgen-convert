@@ -5,7 +5,7 @@ import { Card } from "@/components/ui/Card";
 import { Badge, StatusBadge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import { timeAgo, cn } from "@/lib/utils";
-import { apiFetch, apiUrl } from "@/lib/org";
+import { apiChange, apiFetch, apiUrl } from "@/lib/org";
 import {
   Plus, Search, HeadphonesIcon, Clock,
   AlertTriangle, CheckCircle, MessageSquare,
@@ -92,8 +92,8 @@ export default function TicketsPage() {
   }
 
   async function handleDelete(id: string) {
+    if (!(await apiChange(`/api/tickets/${id}`, "DELETE"))) return;
     setTickets(prev => prev.filter(t => t.id !== id));
-    await apiFetch(apiUrl(`/api/tickets/${id}`), { method: "DELETE" });
   }
 
   async function handleCreate(e: React.FormEvent) {

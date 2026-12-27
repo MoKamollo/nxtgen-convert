@@ -479,3 +479,11 @@ test("every account request names this product, and the AI page names no provide
   }
   assert.doesNotMatch(read("ai/assistant/page.tsx"), /groq|openai/i);
 });
+
+test("the form embed code points at an address that other websites can load", () => {
+  const read = (path) => readFileSync(new URL(`../${path}`, import.meta.url), "utf8");
+  assert.match(read("src/app/api/forms/route.ts"), /\/forms\/\$\{created\.id\}\.js/);
+  assert.match(read("next.config.ts"), /source: "\/forms\/:id\.js", destination: "\/api\/forms\/:id\/embed"/);
+  assert.match(read("next.config.ts"), /EMBEDDABLE = \["\/forms\/:id\.js"/);
+  assert.match(read("src/middleware.ts"), /\\\/forms\\\/\[\^\/\]\+\\\.js\$/);
+});

@@ -11,6 +11,7 @@ import { authenticateApiKey } from "@/lib/api-keys";
 import { recordOperationalEvent } from "@/lib/operations";
 import { assertFeature } from "@/lib/entitlements";
 import { apiFeature, PlanLimitError } from "@/lib/plan-rules";
+import { safeErrorMessage, withoutDatabaseText } from "@/lib/safe-error";
 
 export type RouteContext = { params?: Promise<Record<string, string>> };
 export type RouteHandler<TContext = RouteContext> = (request: NextRequest, context: TContext) => Promise<Response> | Response;
@@ -97,7 +98,7 @@ export function withApiGuard<TContext = RouteContext>(handler: RouteHandler<TCon
 
     const started = Date.now();
     try {
-      const response = await withTenantDatabase(tenantId, () => runWithinPlan(tenantId, request, () => handler(request, context)));
+      const response = await withoutDatabaseText(await withTenantDatabase(tenantId, () => runWithinPlan(tenantId, request, () => handler(request, context))));
       const result = response.status >= 200 && response.status < 400 ? "success" : "failure";
       if (response.status >= 500) {
         await recordOperationalEvent({
@@ -131,7 +132,7 @@ export function withApiGuard<TContext = RouteContext>(handler: RouteHandler<TCon
       }
       return responseWithRateHeaders(response, rate.remaining, rate.resetAt);
     } catch (error) {
-      const message = error instanceof Error ? error.message : "Unknown error";
+      const message = error instanceof Error ? safeErrorMessage(error.message) : "Unknown error";
       await recordAudit({ organizationId: tenantId, actorUserId: userId, action: "api.unhandled_error", result: "failure", requestId: id, ipHash, userAgentHash, metadata: { path: request.nextUrl.pathname, error: message } });
       await recordOperationalEvent({
         organizationId: tenantId,
@@ -183,7 +184,7 @@ export function withApiKeyGuard<TContext = RouteContext>(requiredScope: string, 
       }
       return responseWithRateHeaders(response, rate.remaining, rate.resetAt);
     } catch (error) {
-      const message = error instanceof Error ? error.message : "Unknown error";
+      const message = error instanceof Error ? safeErrorMessage(error.message) : "Unknown error";
       await recordAudit({ organizationId: key.organizationId, actorType: "api_key", action, result: "failure", requestId: id, ipHash, userAgentHash, metadata: { apiKeyId: key.id, error: message } });
       await recordOperationalEvent({
         organizationId: key.organizationId,

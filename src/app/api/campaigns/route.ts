@@ -21,6 +21,7 @@ async function POSTHandler(request: NextRequest) {
   if (!orgId) return NextResponse.json({ error: "Not authenticated" }, { status: 401 });
   try {
     const body = await request.json();
+    if (!String(body.name ?? "").trim()) return NextResponse.json({ error: "Campaign name is required" }, { status: 400 });
     const type = String(body.type ?? "email");
     if (type !== "email") {
       return NextResponse.json({ error: "Only the verified email delivery channel is currently operational" }, { status: 409 });

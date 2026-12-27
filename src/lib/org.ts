@@ -32,3 +32,16 @@ export async function apiFetch(input: RequestInfo | URL, init: RequestInit = {})
   }
   return response;
 }
+
+/** For changes without their own error display: says what went wrong, and answers whether the change was saved. */
+export async function apiChange(path: string, method: "POST" | "PATCH" | "DELETE", body?: unknown): Promise<boolean> {
+  let message = "The change could not be saved. Check your connection and try again.";
+  try {
+    const response = await apiFetch(apiUrl(path), { method, ...(body === undefined ? {} : { headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }) });
+    if (response.ok) return true;
+    const answer = await response.json().catch(() => null) as { error?: unknown } | null;
+    if (typeof answer?.error === "string") message = answer.error;
+  } catch { /* The connection message above is shown. */ }
+  window.alert(message);
+  return false;
+}

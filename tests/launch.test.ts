@@ -11,6 +11,7 @@ import {
   apiFeature, featureError, limitError, lowestPlanKey, needsJourneyOrchestration, normalizeBillingPeriod, pageUnlocked, pauseReason, planForLimit, planLimits, toPublicPlan,
   type LimitMetric, type PlanRow,
 } from "../src/lib/plan-rules.ts";
+import { withoutDatabaseText } from "../src/lib/safe-error.ts";
 import { chooseSender, formatSender, normalizeDomain, parseSender } from "../src/lib/sender-address.ts";
 
 process.env.IDENTITY_HASHING_SECRET = "identity-secret-longer-than-thirty-two-characters";
@@ -237,4 +238,12 @@ test("imports need an email and consent, and keep tags and custom fields", () =>
   const confirmed = read("Email\na@x.example", true);
   assert.equal(confirmed.consentBasis, "confirmation");
   assert.equal(confirmed.rows[0].consent, "granted");
+});
+
+test("database text never reaches a customer", async () => {
+  const cleaned = await withoutDatabaseText(Response.json({ error: 'Failed query: insert into "contacts" params: a@x.example' }, { status: 400 }));
+  assert.equal(cleaned.status, 400);
+  assert.doesNotMatch(await cleaned.text(), /Failed query|a@x\.example/);
+  const normal = Response.json({ error: "Name is required" }, { status: 400 });
+  assert.equal(await withoutDatabaseText(normal), normal);
 });

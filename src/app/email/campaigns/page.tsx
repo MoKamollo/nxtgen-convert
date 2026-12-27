@@ -6,7 +6,7 @@ import { DeliveryLog } from "@/components/email/DeliveryLog";
 import { SenderFields, SendingNotice, useSenderOptions } from "@/components/email/SenderFields";
 import { Button } from "@/components/ui/Button";
 import { formatNumber, formatPercent, timeAgo, cn } from "@/lib/utils";
-import { apiFetch, apiUrl } from "@/lib/org";
+import { apiChange, apiFetch, apiUrl } from "@/lib/org";
 import {
   Plus,
   Search,
@@ -103,7 +103,7 @@ export default function CampaignsPage() {
   };
 
   const handleDelete = async (id: string) => {
-    await apiFetch(apiUrl(`/api/campaigns/${id}`), { method: "DELETE" });
+    if (!(await apiChange(`/api/campaigns/${id}`, "DELETE"))) return;
     setAllCampaigns(prev => prev.filter(c => c.id !== id));
     setActiveMenu(null);
   };
