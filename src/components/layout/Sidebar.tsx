@@ -1,11 +1,11 @@
 "use client";
-import Image from "next/image";
 import { apiFetch } from "@/lib/org";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { cn } from "@/lib/utils";
 import { Avatar } from "@/components/ui/Avatar";
 import { Badge } from "@/components/ui/Badge";
+import { AppLogo } from "@/components/ui/BrandLogo";
 import {
   LayoutDashboard,
   Users,
@@ -38,9 +38,12 @@ import {
   SlidersHorizontal,
   ShieldCheck,
   Terminal,
+  Lock,
+  X,
 } from "lucide-react";
 import { useState, useEffect } from "react";
 import { useSession } from "@/hooks/useSession";
+import { pageUnlocked } from "@/lib/plan-rules";
 
 interface NavItem {
   label: string;
@@ -191,14 +194,21 @@ const navigation: NavItem[] = [
 ];
 
 interface SidebarProps {
+  id: string;
   collapsed?: boolean;
+  /** Open state of the off-canvas panel below 1024px. */
+  open: boolean;
+  onClose: () => void;
+  panelRef: React.RefObject<HTMLElement | null>;
 }
 
-export function Sidebar({ collapsed }: SidebarProps) {
+export function Sidebar({ id, collapsed, open, onClose, panelRef }: SidebarProps) {
   const pathname = usePathname();
   const [expanded, setExpanded] = useState<string[]>(["/crm", "/email", "/automation"]);
-  const { session } = useSession();
-  const userName  = session?.user?.name  ?? session?.org?.name ?? "…";
+  const { session, loading } = useSession();
+  const userName  = session?.user?.name  ?? session?.org?.name ?? "Account";
+  const commandCenterUrl = session?.app?.commandCenterUrl;
+  const features = session?.org?.features;
   const userTitle = session?.user?.jobTitle ?? session?.role ?? "";
   const [badgeOverrides, setBadgeOverrides] = useState<Record<string, number>>({});
   const canViewAdministrativeOperations = session?.role === "admin" || session?.role === "owner";
@@ -237,27 +247,26 @@ export function Sidebar({ collapsed }: SidebarProps) {
 
   return (
     <aside
+      id={id}
+      ref={panelRef}
+      tabIndex={-1}
+      aria-label="Main menu"
+      {...(open ? { role: "dialog", "aria-modal": true } : {})}
       className={cn(
-        "flex h-full flex-col border-r border-surface-800 bg-surface-950 sidebar-transition",
-        collapsed ? "w-14" : "w-60"
+        "sidebar-panel fixed inset-y-0 left-0 z-50 flex h-full w-72 max-w-[85vw] flex-col border-r border-surface-800 bg-surface-950 outline-none",
+        "lg:visible lg:static lg:z-auto lg:max-w-none lg:translate-x-0 lg:shrink-0",
+        open ? "visible translate-x-0" : "invisible -translate-x-full",
+        collapsed ? "lg:w-14" : "lg:w-60"
       )}
     >
       {/* Logo */}
-      <div className="flex h-14 shrink-0 items-center border-b border-surface-800 px-4">
-        <a href="https://nxtgen-stack.com/convert/" className="flex items-center gap-2">
-          {collapsed ? (
-            <div style={{ width: 28, height: 28, borderRadius: 6, background: "linear-gradient(135deg,#6366f1,#3b9eff)", display: "flex", alignItems: "center", justifyContent: "center", flexShrink: 0 }}>
-              <span style={{ color: "#fff", fontWeight: 800, fontSize: 13, fontFamily: "sans-serif" }}>N</span>
-            </div>
-          ) : (
-            <>
-              <Image src="/nxtgen-logo.png" alt="NxtGen Convergence" width={140} height={28} className="h-7 w-auto shrink-0" priority />
-              <span className="text-xs font-semibold tracking-widest text-brand-400 uppercase ml-1">
-                Convergence
-              </span>
-            </>
-          )}
-        </a>
+      <div className={cn("flex h-14 shrink-0 items-center justify-between border-b border-surface-800", collapsed ? "px-3.5" : "px-4")}>
+        <Link href="/" onClick={onClose} className="flex items-center">
+          <AppLogo variant={collapsed ? "mark" : "dark"} className={collapsed ? "h-7 w-7" : "h-9 w-auto"} />
+        </Link>
+        <button onClick={onClose} aria-label="Close menu" className="flex h-11 w-11 items-center justify-center rounded-lg text-surface-400 hover:text-surface-200 lg:hidden">
+          <X size={18} />
+        </button>
       </div>
 
       {/* Navigation */}
@@ -270,6 +279,8 @@ export function Sidebar({ collapsed }: SidebarProps) {
             isActive={isActive}
             expanded={expanded}
             onToggle={toggleExpanded}
+            onNavigate={onClose}
+            isLocked={(href) => Boolean(features) && !pageUnlocked(href, features!)}
             badgeOverrides={badgeOverrides}
           />
         ))}
@@ -277,7 +288,12 @@ export function Sidebar({ collapsed }: SidebarProps) {
 
       {/* User */}
       <div className="shrink-0 border-t border-surface-800 p-3 relative">
-        {collapsed ? (
+        {loading ? (
+          <div role="status" aria-label="Loading account" className="flex items-center gap-2.5 px-2 py-1.5">
+            <span className="h-7 w-7 shrink-0 animate-pulse rounded-full bg-surface-800" />
+            {!collapsed && <span className="h-3 w-24 animate-pulse rounded bg-surface-800" />}
+          </div>
+        ) : collapsed ? (
           <button onClick={handleLogout} title="Sign out"
             className="flex justify-center w-full rounded-lg p-1.5 hover:bg-surface-800/60 transition-colors">
             <Avatar name={userName} size="sm" status="online" />
@@ -297,8 +313,9 @@ export function Sidebar({ collapsed }: SidebarProps) {
             </button>
             {userMenuOpen && (
               <div className="absolute bottom-full left-3 right-3 mb-1 rounded-lg border border-surface-700 bg-surface-900 shadow-xl overflow-hidden">
+                {commandCenterUrl && <>
                 <a
-                  href="https://command.nxtgen-stack.com"
+                  href={commandCenterUrl}
                   target="_blank"
                   rel="noreferrer"
                   className="w-full flex items-center gap-2.5 px-3 py-2.5 text-xs text-surface-400 hover:text-surface-200 hover:bg-surface-800/60 transition-colors"
@@ -307,6 +324,7 @@ export function Sidebar({ collapsed }: SidebarProps) {
                   Command Center
                 </a>
                 <div className="border-t border-surface-800" />
+                </>}
                 <button
                   onClick={handleLogout}
                   className="w-full flex items-center gap-2.5 px-3 py-2.5 text-xs text-red-400 hover:bg-red-500/10 transition-colors"
@@ -329,6 +347,8 @@ function NavItemComponent({
   isActive,
   expanded,
   onToggle,
+  onNavigate,
+  isLocked,
   badgeOverrides = {},
 }: {
   item: NavItem;
@@ -336,6 +356,8 @@ function NavItemComponent({
   isActive: (href: string) => boolean;
   expanded: string[];
   onToggle: (href: string) => void;
+  onNavigate: () => void;
+  isLocked: (href: string) => boolean;
   badgeOverrides?: Record<string, number>;
 }) {
   const active = isActive(item.href);
@@ -349,6 +371,7 @@ function NavItemComponent({
       <div>
         <button
           onClick={() => onToggle(item.href)}
+          aria-expanded={isExpanded}
           className={cn(
             "w-full flex items-center gap-2.5 px-2.5 py-1.5 rounded-lg text-left transition-all duration-150",
             active
@@ -379,6 +402,7 @@ function NavItemComponent({
                 <Link
                   key={child.href}
                   href={child.href}
+                  onClick={onNavigate}
                   className={cn(
                     "flex items-center gap-2 px-2 py-1.5 rounded-lg text-xs transition-all duration-150",
                     childActive
@@ -388,6 +412,7 @@ function NavItemComponent({
                 >
                   <ChildIcon size={13} className="shrink-0" />
                   <span className="flex-1">{child.label}</span>
+                  {isLocked(child.href) && <Lock size={11} aria-label="Not in your plan" className="shrink-0 text-surface-600" />}
                   {childBadge && (
                     <Badge variant={child.badgeVariant || "default"} size="sm">
                       {childBadge}
@@ -407,6 +432,7 @@ function NavItemComponent({
   return (
     <Link
       href={destination}
+      onClick={onNavigate}
       title={collapsed ? item.label : undefined}
       className={cn(
         "flex items-center gap-2.5 px-2.5 py-1.5 rounded-lg transition-all duration-150",

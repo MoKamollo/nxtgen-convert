@@ -11,8 +11,13 @@ import {
   Palette, Code, Users, Check, Zap, Mail, MessageSquare,
   Calendar, Database, Webhook, Loader2, Plus, X, Trash2, TrendingUp,
 } from "lucide-react";
-import { useState, useEffect, useCallback } from "react";
+import Link from "next/link";
+import { useState, useEffect, useCallback, useMemo } from "react";
 import { ConfirmAction, Modal, Toast } from "@/components/modules/ModulePrimitives";
+import { BillingSection } from "@/components/settings/BillingSection";
+import { SendingDomains } from "@/components/settings/SendingDomains";
+import { reloadSession, useSession } from "@/hooks/useSession";
+import { FEATURE_LABELS } from "@/lib/plan-rules";
 
 type OrgMember = {
   id: string; name: string; email: string; role: string;
@@ -21,23 +26,16 @@ type OrgMember = {
 
 type OrgData = {
   id: string; name: string; slug: string; website: string | null;
-  industry: string | null; size: string | null; plan: string;
+  industry: string | null; size: string | null; postalAddress: string | null;
   members: OrgMember[];
   settings?: { integrations?: Record<string, boolean>; [key: string]: unknown };
 };
-
-type UserData = {
-  tenantId: string; role: string | null;
-  org: { id: string; name: string; plan: string } | null;
-  user: { id: string; name: string; email: string; jobTitle: string | null; avatar: string | null; phone?: string | null; timezone?: string | null; preferences?: { notifications?: NotificationPreferences; appearance?: AppearancePreferences } } | null;
-};
-
 
 type NotificationPreferences = { email: Record<string, boolean>; inApp: Record<string, boolean> };
 type AppearancePreferences = { density: "comfortable" | "compact"; reduceMotion: boolean };
 type ApiKeyItem = { id: string; name: string; maskedKey: string; scopes?: string[]; createdAt: string; lastUsedAt?: string | null };
 type WebhookItem = { id: string; url: string; events: string[]; active: boolean; healthStatus: string; consecutiveFailures: number; createdAt: string };
-type IntegrationStatus = { status: string; healthStatus: string; displayName?: string | null; lastVerifiedAt?: string | null; lastSyncAt?: string | null; lastError?: string | null; requirements?: string[] };
+type IntegrationStatus = { status: string; healthStatus: string; displayName?: string | null; lastVerifiedAt?: string | null; lastSyncAt?: string | null; lastError?: string | null; requirements?: string[]; lastWebhook?: { receivedAt: string } | null };
 const NOTIFICATION_EVENTS = [
   ["contactCreated", "New contact created"], ["dealStageChanged", "Deal stage changed"], ["dealWon", "Deal won"],
   ["taskDue", "Task due in 24h"], ["campaignSent", "Campaign sent"], ["ticketResolved", "Ticket resolved"], ["weeklySummary", "Weekly summary"],
@@ -61,6 +59,7 @@ const SETTINGS_SECTIONS = [
 ];
 
 const INTEGRATIONS = [
+  { name: "Resend",           icon: Mail,         connected: false, category: "Email" },
   { name: "Gmail",            icon: Mail,         connected: false, category: "Email" },
   { name: "Outlook",          icon: Mail,         connected: false, category: "Email" },
   { name: "Slack",            icon: MessageSquare,connected: false, category: "Communication" },
@@ -73,12 +72,15 @@ const INTEGRATIONS = [
 
 const CURRENT_MONTH = new Date().toISOString().slice(0, 7);
 
-const PLAN_LABELS: Record<string, { name: string; color: string }> = {
-  starter:      { name: "Starter",      color: "text-surface-300" },
-  professional: { name: "Professional", color: "text-brand-400" },
-  enterprise:   { name: "Enterprise",   color: "text-violet-400" },
-  unlimited:    { name: "Unlimited",    color: "text-emerald-400" },
-};
+const BROWSER_TIME_ZONE = typeof window === "undefined" ? "" : Intl.DateTimeFormat().resolvedOptions().timeZone;
+
+/** Every zone the browser knows, with the saved one kept even when it is not in the list. */
+function timeZoneOptions(current: string) {
+  const zones = new Set(typeof Intl.supportedValuesOf === "function" ? Intl.supportedValuesOf("timeZone") : []);
+  if (current) zones.add(current);
+  if (BROWSER_TIME_ZONE) zones.add(BROWSER_TIME_ZONE);
+  return [...zones].sort().map((value) => ({ value, label: value.replace(/_/g, " ") }));
+}
 
 export default function SettingsPage() {
   const [activeSection, setActiveSection] = useState("profile");
@@ -87,11 +89,11 @@ export default function SettingsPage() {
   const [loadingUser, setLoadingUser] = useState(true);
   const [loadingOrg, setLoadingOrg] = useState(false);
 
-  const [userData, setUserData] = useState<UserData | null>(null);
+  const { session } = useSession();
   const [orgData, setOrgData] = useState<OrgData | null>(null);
 
-  const [profileForm, setProfileForm] = useState({ name: "", email: "", jobTitle: "", phone: "", timezone: "America/New_York" });
-  const [orgForm, setOrgForm] = useState({ name: "", website: "", industry: "", size: "" });
+  const [profileForm, setProfileForm] = useState({ name: "", email: "", jobTitle: "", phone: "", timezone: BROWSER_TIME_ZONE });
+  const [orgForm, setOrgForm] = useState({ name: "", website: "", industry: "", size: "", postalAddress: "" });
   const [showInvite, setShowInvite] = useState(false);
   const [inviteForm, setInviteForm] = useState({ name: "", email: "", role: "member" });
   const [inviting, setInviting] = useState(false);
@@ -103,8 +105,6 @@ export default function SettingsPage() {
   const [spendRows, setSpendRows] = useState<SpendRow[]>([]);
   const [spendForm, setSpendForm] = useState({ month: CURRENT_MONTH, channel: "other", amount: "", notes: "" });
   const [addingSpend, setAddingSpend] = useState(false);
-  const [contactCount, setContactCount] = useState<number | null>(null);
-  const [emailsSentMonth, setEmailsSentMonth] = useState<number | null>(null);
 
   const [apiKeys, setApiKeys] = useState<ApiKeyItem[]>([]);
   const [webhooks, setWebhooks] = useState<WebhookItem[]>([]);
@@ -113,28 +113,41 @@ export default function SettingsPage() {
   const [newKey, setNewKey] = useState("");
   const [newWebhookSecret, setNewWebhookSecret] = useState("");
   const [webhookForm, setWebhookForm] = useState({ url: "", events: ["contact.created", "deal.won"] });
-  const [passwordForm, setPasswordForm] = useState({ currentPassword: "", newPassword: "", confirmPassword: "" });
   const [integrationModal, setIntegrationModal] = useState<string | null>(null);
   const [stripeForm, setStripeForm] = useState({ secretKey: "", publishableKey: "", webhookSecret: "" });
   const [integrationStatuses, setIntegrationStatuses] = useState<Record<string, IntegrationStatus>>({});
-  const [showPlanModal, setShowPlanModal] = useState(false);
   const [notifications, setNotifications] = useState<NotificationPreferences>(defaultNotifications);
   const [appearance, setAppearance] = useState<AppearancePreferences>({ density: "comfortable", reduceMotion: false });
   const [actionError, setActionError] = useState("");
+  const timeZones = useMemo(() => timeZoneOptions(profileForm.timezone), [profileForm.timezone]);
+  const features = session?.org?.features;
+  const apiLocked = features ? !features.includes("developer_api") : false;
+
+  // Links such as /settings?section=billing open the right section.
+  useEffect(() => {
+    void Promise.resolve().then(() => {
+      const section = new URLSearchParams(window.location.search).get("section");
+      if (section && SETTINGS_SECTIONS.some((item) => item.id === section)) setActiveSection(section);
+    });
+  }, []);
+  function openSection(id: string) {
+    setActiveSection(id);
+    setActionError("");
+    window.history.replaceState(null, "", `/settings?section=${id}`);
+  }
   const [toast, setToast] = useState("");
 
   useEffect(() => {
     apiFetch(apiUrl("/api/users/me"))
       .then(r => r.json())
       .then(data => {
-        setUserData(data);
         if (data.user) {
           setProfileForm({
             name:     data.user.name     ?? "",
             email:    data.user.email    ?? "",
             jobTitle: data.user.jobTitle ?? "",
             phone:    data.user.phone    ?? "",
-            timezone: data.user.timezone ?? "America/New_York",
+            timezone: data.user.timezone ?? BROWSER_TIME_ZONE,
           });
           if (data.user.preferences?.notifications) setNotifications(data.user.preferences.notifications);
           if (data.user.preferences?.appearance) setAppearance(data.user.preferences.appearance);
@@ -150,29 +163,10 @@ export default function SettingsPage() {
         .then(r => r.json())
         .then(j => setSpendRows(j.data ?? []));
     }
-    if (activeSection === "billing" && contactCount === null) {
-      // Fetch live contact count and monthly email usage
-      apiFetch(apiUrl("/api/contacts"))
-        .then(r => r.json())
-        .then(j => setContactCount((j.data ?? []).length))
-        .catch(() => {});
-      const currentMonth = new Date().toISOString().slice(0, 7);
-      apiFetch(apiUrl("/api/campaigns"))
-        .then(r => r.json())
-        .then(j => {
-          const sent = (j.data ?? [])
-            .filter((c: { sentAt: string | null; stats: { sent: number } }) =>
-              c.sentAt && c.sentAt.startsWith(currentMonth)
-            )
-            .reduce((s: number, c: { stats: { sent: number } }) => s + (c.stats?.sent ?? 0), 0);
-          setEmailsSentMonth(sent);
-        })
-        .catch(() => {});
-    }
-  }, [activeSection, contactCount]);
+  }, [activeSection]);
 
   useEffect(() => {
-    if (!["organization", "team", "billing", "integrations"].includes(activeSection) || orgData) return;
+    if (!["organization", "team"].includes(activeSection) || orgData) return;
     let active = true;
     void Promise.resolve()
       .then(() => {
@@ -189,6 +183,7 @@ export default function SettingsPage() {
           website: payload.data.website ?? "",
           industry: payload.data.industry ?? "",
           size: payload.data.size ?? "",
+          postalAddress: payload.data.postalAddress ?? "",
         });
       })
       .finally(() => {
@@ -207,18 +202,7 @@ export default function SettingsPage() {
     } catch (error) { setActionError(error instanceof Error ? error.message : "Failed to load developer settings"); }
   }, []);
 
-  useEffect(() => { if (activeSection === "api") void Promise.resolve().then(loadDeveloperSettings); }, [activeSection, loadDeveloperSettings]);
-
-  async function updatePassword() {
-    setActionError("");
-    if (passwordForm.newPassword !== passwordForm.confirmPassword) { setActionError("New passwords do not match"); return; }
-    setSaving(true);
-    try {
-      const response = await apiFetch(apiUrl("/api/users/password"), { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(passwordForm) });
-      const json = await response.json(); if (!response.ok) throw new Error(json.error);
-      setPasswordForm({ currentPassword: "", newPassword: "", confirmPassword: "" }); setToast("Password updated");
-    } catch (error) { setActionError(error instanceof Error ? error.message : "Password update failed"); } finally { setSaving(false); }
-  }
+  useEffect(() => { if (activeSection === "api" && features && !apiLocked) void Promise.resolve().then(loadDeveloperSettings); }, [activeSection, loadDeveloperSettings, features, apiLocked]);
 
   async function generateKey() {
     setSaving(true); setActionError("");
@@ -231,7 +215,7 @@ export default function SettingsPage() {
   }
   async function revokeWebhook(id: string) { const response = await apiFetch(apiUrl(`/api/webhooks/${id}`), { method: "DELETE" }); const json = await response.json(); if (!response.ok) { setActionError(json.error); return; } setToast("Webhook removed"); await loadDeveloperSettings(); }
   const loadIntegrationStatuses = useCallback(async () => {
-    const entries = await Promise.all(INTEGRATIONS.map(async integration => {
+    const entries = await Promise.all(INTEGRATIONS.filter((integration) => integration.name !== "Webhooks").map(async integration => {
       const slug = integration.name.toLowerCase().replace(/\s+/g, "-");
       const path = integration.name === "Stripe" ? "/api/integrations/stripe" : `/api/integrations/${slug}`;
       const response = await apiFetch(apiUrl(path));
@@ -261,23 +245,29 @@ export default function SettingsPage() {
 
   async function saveProfile(e: React.FormEvent) {
     e.preventDefault();
-    setSaving(true);
-    await apiFetch(apiUrl("/api/users/me"), {
+    setSaving(true); setActionError("");
+    const response = await apiFetch(apiUrl("/api/users/me"), {
       method: "PATCH", headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ name: profileForm.name, jobTitle: profileForm.jobTitle, phone: profileForm.phone, timezone: profileForm.timezone }),
     });
-    setSaving(false); setSaved(true);
+    setSaving(false);
+    if (!response.ok) { const json = await response.json().catch(() => ({})); setActionError(json.error ?? "Your changes could not be saved"); return; }
+    setSaved(true);
+    void reloadSession();
     setTimeout(() => setSaved(false), 2000);
   }
 
   async function saveOrg(e: React.FormEvent) {
     e.preventDefault();
-    setSaving(true);
-    await apiFetch(apiUrl("/api/org"), {
+    setSaving(true); setActionError("");
+    const response = await apiFetch(apiUrl("/api/org"), {
       method: "PATCH", headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ name: orgForm.name, website: orgForm.website, industry: orgForm.industry, size: orgForm.size }),
+      body: JSON.stringify({ name: orgForm.name, website: orgForm.website, industry: orgForm.industry, size: orgForm.size, postalAddress: orgForm.postalAddress }),
     });
-    setSaving(false); setSaved(true);
+    setSaving(false);
+    if (!response.ok) { const json = await response.json().catch(() => ({})); setActionError(json.error ?? "Your changes could not be saved"); return; }
+    setSaved(true);
+    void reloadSession();
     setTimeout(() => setSaved(false), 2000);
   }
 
@@ -334,18 +324,19 @@ export default function SettingsPage() {
     setSpendRows(prev => prev.filter(r => r.id !== id));
   }
 
-  const planInfo = PLAN_LABELS[orgData?.plan ?? userData?.org?.plan ?? "starter"] ?? PLAN_LABELS.starter;
-
   return (
     <AppLayout>
-      <div className="flex h-[calc(100vh-3.5rem)] animate-fade-in">
-        {/* Settings Nav */}
-        <aside className="w-56 shrink-0 border-r border-surface-800 p-3 space-y-0.5">
-          <p className="text-[10px] font-semibold text-surface-600 uppercase tracking-wider px-2 mb-2">Settings</p>
+      <div className="flex animate-fade-in flex-col lg:h-[calc(100dvh-3.5rem)] lg:flex-row">
+        {/* Settings menu: a list beside the page, or one picker on small screens */}
+        <div className="border-b border-surface-800 p-4 lg:hidden">
+          <Select id="settings-section" label="Settings" value={activeSection} onChange={(event) => openSection(event.target.value)} options={SETTINGS_SECTIONS.map(({ id, label }) => ({ value: id, label }))} />
+        </div>
+        <aside className="hidden w-56 shrink-0 space-y-0.5 overflow-y-auto border-r border-surface-800 p-3 lg:block">
+          <h1 className="mb-2 px-2 text-[10px] font-semibold uppercase tracking-wider text-surface-500">Settings</h1>
           {SETTINGS_SECTIONS.map(section => {
             const Icon = section.icon;
             return (
-              <button key={section.id} onClick={() => setActiveSection(section.id)}
+              <button key={section.id} onClick={() => openSection(section.id)} aria-current={activeSection === section.id ? "page" : undefined}
                 className={cn("w-full flex items-center gap-2.5 px-2.5 py-2 rounded-lg text-xs transition-all", activeSection === section.id ? "bg-brand-500/10 text-brand-400 font-medium" : "text-surface-500 hover:text-surface-300 hover:bg-surface-800/40")}>
                 <Icon size={14} className="shrink-0" />
                 {section.label}
@@ -355,8 +346,9 @@ export default function SettingsPage() {
         </aside>
 
         {/* Content */}
-        <div className="flex-1 overflow-y-auto">
-          <div className="max-w-2xl mx-auto p-6 space-y-6">
+        <div className="min-w-0 flex-1 lg:overflow-y-auto">
+          <div className="mx-auto max-w-2xl space-y-6 p-4 sm:p-6">
+            {actionError && !["api", "security"].includes(activeSection) && <div role="alert" className="rounded-lg border border-red-500/20 bg-red-500/10 px-3 py-2 text-xs text-red-300">{actionError}</div>}
 
             {/* Profile */}
             {activeSection === "profile" && (
@@ -380,14 +372,7 @@ export default function SettingsPage() {
                       <Input label="Job Title" value={profileForm.jobTitle} onChange={e => setProfileForm(f => ({ ...f, jobTitle: e.target.value }))} placeholder="e.g. Head of Revenue" />
                       <Input label="Phone Number" type="tel" value={profileForm.phone} onChange={e => setProfileForm(f => ({ ...f, phone: e.target.value }))} placeholder="+1 (555) 000-0000" />
                       <Select label="Timezone" value={profileForm.timezone} onChange={e => setProfileForm(f => ({ ...f, timezone: e.target.value }))}
-                        options={[
-                          { value: "America/New_York",    label: "Eastern Time (ET)" },
-                          { value: "America/Chicago",     label: "Central Time (CT)" },
-                          { value: "America/Denver",      label: "Mountain Time (MT)" },
-                          { value: "America/Los_Angeles", label: "Pacific Time (PT)" },
-                          { value: "Europe/London",       label: "London (GMT)" },
-                          { value: "Europe/Paris",        label: "Paris (CET)" },
-                        ]} />
+                        options={timeZones} />
                     </div>
                     <div className="mt-4">
                       <Button type="submit" variant="gradient" loading={saving} icon={saved ? Check : undefined}>
@@ -422,6 +407,12 @@ export default function SettingsPage() {
                       </div>
                       <Input label="Organization Name" value={orgForm.name} onChange={e => setOrgForm(f => ({ ...f, name: e.target.value }))} />
                       <Input label="Website" type="url" value={orgForm.website} onChange={e => setOrgForm(f => ({ ...f, website: e.target.value }))} placeholder="https://yourcompany.com" />
+                      <div>
+                        <label htmlFor="postal-address" className="mb-1.5 block text-xs font-medium text-surface-400">Postal address</label>
+                        <textarea id="postal-address" rows={3} maxLength={500} value={orgForm.postalAddress} onChange={e => setOrgForm(f => ({ ...f, postalAddress: e.target.value }))} placeholder={"Company name\nStreet, city, country"}
+                          className="w-full rounded-lg border border-surface-700 bg-surface-900 px-3 py-2 text-sm text-surface-100 placeholder:text-surface-600 focus:border-brand-500 focus:outline-none" />
+                        <p className="mt-1 text-[11px] text-surface-500">Shown at the bottom of every marketing email. Required before you can send.</p>
+                      </div>
                       <div className="grid grid-cols-2 gap-4">
                         <Select label="Industry" value={orgForm.industry} onChange={e => setOrgForm(f => ({ ...f, industry: e.target.value }))}
                           options={[
@@ -480,8 +471,8 @@ export default function SettingsPage() {
                   <div className="rounded-xl border border-surface-800 bg-surface-900/50 overflow-hidden">
                     <div className="divide-y divide-surface-800/60">
                       {orgData.members.map(member => (
-                        <div key={member.id} className="flex items-center gap-3 px-4 py-3.5">
-                          <Avatar name={member.name} size="md" status="online" />
+                        <div key={member.id} className="flex flex-wrap items-center gap-3 px-4 py-3.5">
+                          <Avatar name={member.name} size="md" />
                           <div className="flex-1 min-w-0">
                             <p className="text-sm font-semibold text-surface-100">{member.name}</p>
                             <p className="text-xs text-surface-500">{member.jobTitle ?? member.email}</p>
@@ -527,37 +518,35 @@ export default function SettingsPage() {
             )}
 
             {/* Billing */}
-            {activeSection === "billing" && (
-              <div className="space-y-5">
-                <div><h2 className="text-lg font-bold text-surface-50">Billing & Plans</h2><p className="text-sm text-surface-500 mt-0.5">Manage your subscription</p></div>
-                {loadingOrg ? <div className="flex items-center justify-center py-8"><Loader2 size={20} className="animate-spin text-surface-500" /></div> : <>
-                  <div className="rounded-xl border border-emerald-500/20 bg-emerald-500/8 p-5">
-                    <div className="flex items-center justify-between"><div><div className="flex items-center gap-2"><p className={`text-sm font-bold ${planInfo.color}`}>{planInfo.name} Plan</p><Badge variant="success" size="sm" dot>Active</Badge></div><p className="text-xs text-surface-400 mt-0.5">Your subscription is managed through NxtGen Space</p></div><Button variant="outline" size="sm" onClick={() => setShowPlanModal(true)}>Change Plan</Button></div>
-                    <div className="mt-4 grid grid-cols-3 gap-3">{[{ label: "Members", used: orgData?.members?.length ?? "—" },{ label: "Contacts", used: contactCount !== null ? contactCount : "—" },{ label: "Emails/month", used: emailsSentMonth !== null ? emailsSentMonth : "—" }].map(usage => <div key={usage.label} className="rounded-lg bg-surface-900/60 p-3"><p className="text-xs text-surface-500">{usage.label}</p><p className="text-sm font-bold text-surface-100 mt-0.5">{usage.used}</p><p className="text-[11px] text-emerald-400">Unlimited</p></div>)}</div>
-                  </div>
-                  <div className="rounded-xl border border-surface-800 bg-surface-900/50 p-5"><h3 className="text-sm font-semibold text-surface-200 mb-3">Payment Method</h3><div className="flex flex-col items-center justify-center py-4 gap-2 text-center"><CreditCard size={20} className="text-surface-600" /><p className="text-xs text-surface-500">Billing is managed in your NxtGen Space account</p><Button variant="outline" size="sm" onClick={() => window.open("https://space.nxtgen-stack.com/billing", "_blank", "noopener,noreferrer")}>Open Billing Portal</Button></div></div>
-                </>}
-              </div>
-            )}
+            {activeSection === "billing" && <BillingSection />}
 
             {/* Integrations */}
             {activeSection === "integrations" && (
               <div className="space-y-5">
-                <div><h2 className="text-lg font-bold text-surface-50">Integrations</h2><p className="text-sm text-surface-500 mt-0.5">Connect services through secure credentials, Zapier, or webhooks</p></div>
-                <div className="grid grid-cols-2 gap-3">{INTEGRATIONS.map(integration => { const Icon = integration.icon; const slug = integration.name.toLowerCase().replace(/\s+/g, "-"); const state = integrationStatuses[slug] ?? { status: "disconnected", healthStatus: "not_configured" }; const connected = state.status === "connected" && state.healthStatus === "healthy"; return <div key={integration.name} className={cn("rounded-xl border p-4 flex items-center gap-3", connected ? "border-emerald-500/20 bg-emerald-500/5" : "border-surface-800 bg-surface-900/50")}><div className={cn("flex h-9 w-9 items-center justify-center rounded-lg", connected ? "bg-emerald-500/15" : "bg-surface-800")}><Icon size={16} className={connected ? "text-emerald-400" : "text-surface-500"} /></div><div className="min-w-0 flex-1"><p className="text-xs font-semibold text-surface-200">{integration.name}</p><p className="text-[11px] text-surface-500">{state.healthStatus.replace(/_/g, " ")}</p>{state.lastError && <p className="mt-1 truncate text-[10px] text-amber-400">{state.lastError}</p>}</div>{connected ? <Badge variant="success" size="sm" dot>Verified</Badge> : <Button variant="outline" size="xs" onClick={() => setIntegrationModal(integration.name)}>{integration.name === "Stripe" ? "Configure" : "Requirements"}</Button>}</div>})}</div>
+                <div><h2 className="text-lg font-bold text-surface-50">Integrations</h2><p className="text-sm text-surface-500 mt-0.5">Email sending and connected services</p></div>
+                <div className="grid grid-cols-2 gap-3">{INTEGRATIONS.map(integration => { const Icon = integration.icon; const slug = integration.name.toLowerCase().replace(/\s+/g, "-"); const state = integrationStatuses[slug] ?? { status: "disconnected", healthStatus: "not_configured" }; const connected = state.status === "connected" && ["healthy", "configured"].includes(state.healthStatus); const lastWebhook = state.lastWebhook ? `Last webhook ${new Date(state.lastWebhook.receivedAt).toLocaleString()}` : "No webhook received yet"; return <div key={integration.name} className={cn("rounded-xl border p-4 flex items-center gap-3", connected ? "border-emerald-500/20 bg-emerald-500/5" : "border-surface-800 bg-surface-900/50")}><div className={cn("flex h-9 w-9 items-center justify-center rounded-lg", connected ? "bg-emerald-500/15" : "bg-surface-800")}><Icon size={16} className={connected ? "text-emerald-400" : "text-surface-500"} /></div><div className="min-w-0 flex-1"><p className="text-xs font-semibold text-surface-200">{integration.name}</p><p className="text-[11px] text-surface-500">{state.healthStatus.replace(/_/g, " ")}</p>{integration.name === "Resend" && <p className="text-[11px] text-surface-500">{lastWebhook}</p>}{state.lastError && <p className="mt-1 truncate text-[10px] text-amber-400">{state.lastError}</p>}</div>{connected ? <Badge variant="success" size="sm" dot>{integration.name === "Resend" ? "Configured" : "Verified"}</Badge> : <Button variant="outline" size="xs" onClick={() => integration.name === "Webhooks" ? openSection("api") : setIntegrationModal(integration.name)}>{["Stripe", "Webhooks"].includes(integration.name) ? "Configure" : "Requirements"}</Button>}</div>})}</div>
+                <SendingDomains notify={setToast} />
               </div>
             )}
 
             {/* API */}
-            {activeSection === "api" && (
+            {activeSection === "api" && apiLocked && (
+              <div className="rounded-xl border border-surface-800 bg-surface-900/50 p-8 text-center">
+                <Key size={22} className="mx-auto text-surface-500" />
+                <h2 className="mt-3 text-sm font-semibold text-surface-100">{FEATURE_LABELS.developer_api}</h2>
+                <p className="mt-1 text-xs text-surface-400">{session?.org?.lockedFeatures?.developer_api ? `Included from the ${session.org.lockedFeatures.developer_api} plan.` : "Not included in your plan."}</p>
+                <Button className="mt-4" variant="primary" onClick={() => openSection("billing")}>See plans</Button>
+              </div>
+            )}
+            {activeSection === "api" && !apiLocked && (
               <div className="space-y-5">
-                <div><h2 className="text-lg font-bold text-surface-50">API & Webhooks</h2><p className="text-sm text-surface-500 mt-0.5">Manage tenant-scoped credentials and event delivery</p></div>
+                <div><h2 className="text-lg font-bold text-surface-50">API & Webhooks</h2><p className="text-sm text-surface-500 mt-0.5">Keys for your own integrations and event delivery</p></div>
                 {actionError && <div className="rounded-lg border border-red-500/20 bg-red-500/10 px-3 py-2 text-xs text-red-400">{actionError}</div>}
                 <div className="rounded-xl border border-surface-800 bg-surface-900/50 p-5 space-y-4"><div className="flex items-center justify-between"><h3 className="text-sm font-semibold text-surface-200">API Keys</h3><Button variant="outline" size="sm" icon={Key} onClick={() => { setNewKey(""); setShowKeyModal(true); }}>Generate new key</Button></div>
                   {newKey && <div className="rounded-lg border border-amber-500/20 bg-amber-500/5 p-3"><p className="text-[11px] font-semibold text-amber-300">Copy this key now. It will not be shown again.</p><div className="mt-2 flex gap-2"><code className="min-w-0 flex-1 overflow-x-auto rounded bg-surface-950 px-3 py-2 text-[10px] text-surface-200">{newKey}</code><Button size="sm" onClick={() => { navigator.clipboard.writeText(newKey); setToast("API key copied"); }}>Copy</Button></div></div>}
                   {apiKeys.length === 0 ? <div className="flex flex-col items-center justify-center py-6 gap-2 text-center"><Key size={20} className="text-surface-600"/><p className="text-xs text-surface-400">No API keys have been issued</p></div> : <div className="divide-y divide-surface-800 rounded-lg border border-surface-800">{apiKeys.map(key => <div key={key.id} className="flex items-center gap-3 px-3 py-3"><div className="min-w-0 flex-1"><p className="text-xs font-semibold text-surface-200">{key.name}</p><p className="font-mono text-[10px] text-surface-500">{key.maskedKey}</p></div><span className="text-[10px] text-surface-600">{new Date(key.createdAt).toLocaleDateString("en-US")}</span><ConfirmAction label="Revoke" onConfirm={() => revokeKey(key.id)}/></div>)}</div>}
                 </div>
-                <div className="rounded-xl border border-surface-800 bg-surface-900/50 p-5 space-y-4"><h3 className="text-sm font-semibold text-surface-200">Webhooks</h3><input type="url" value={webhookForm.url} onChange={e => setWebhookForm(f => ({ ...f, url: e.target.value }))} placeholder="https://your-app.com/webhooks/nxtgen" className="w-full h-9 rounded-lg border border-surface-700 bg-surface-800 px-3 text-sm text-surface-100 placeholder:text-surface-600 focus:outline-none focus:border-brand-500"/><div className="grid grid-cols-2 gap-2">{["contact.created","deal.won","deal.lost","campaign.sent","ticket.resolved","payment.received"].map(event => { const checked = webhookForm.events.includes(event); return <label key={event} className="flex items-center gap-2 cursor-pointer"><input type="checkbox" checked={checked} onChange={() => setWebhookForm(f => ({ ...f, events: checked ? f.events.filter(value => value !== event) : [...f.events, event] }))} className="h-3.5 w-3.5 rounded border-surface-600 bg-surface-800 accent-brand-500"/><span className="font-mono text-[11px] text-surface-400">{event}</span></label>})}</div><Button variant="gradient" size="sm" icon={Webhook} loading={saving} onClick={saveWebhook}>Save webhook</Button>
+                <div className="rounded-xl border border-surface-800 bg-surface-900/50 p-5 space-y-4"><h3 className="text-sm font-semibold text-surface-200">Webhooks</h3><input type="url" value={webhookForm.url} onChange={e => setWebhookForm(f => ({ ...f, url: e.target.value }))} placeholder="https://your-app.com/webhooks" className="w-full h-9 rounded-lg border border-surface-700 bg-surface-800 px-3 text-sm text-surface-100 placeholder:text-surface-600 focus:outline-none focus:border-brand-500"/><div className="grid grid-cols-2 gap-2">{["contact.created","deal.won","deal.lost","campaign.sent","ticket.resolved","payment.received"].map(event => { const checked = webhookForm.events.includes(event); return <label key={event} className="flex items-center gap-2 cursor-pointer"><input type="checkbox" checked={checked} onChange={() => setWebhookForm(f => ({ ...f, events: checked ? f.events.filter(value => value !== event) : [...f.events, event] }))} className="h-3.5 w-3.5 rounded border-surface-600 bg-surface-800 accent-brand-500"/><span className="font-mono text-[11px] text-surface-400">{event}</span></label>})}</div><Button variant="gradient" size="sm" icon={Webhook} loading={saving} onClick={saveWebhook}>Save webhook</Button>
                   {newWebhookSecret && <div className="rounded-lg border border-amber-500/20 bg-amber-500/5 p-3"><p className="text-[11px] font-semibold text-amber-300">Copy this signing secret now. It will not be shown again.</p><div className="mt-2 flex gap-2"><code className="min-w-0 flex-1 overflow-x-auto rounded bg-surface-950 px-3 py-2 text-[10px] text-surface-200">{newWebhookSecret}</code><Button size="sm" onClick={() => navigator.clipboard.writeText(newWebhookSecret)}>Copy</Button></div></div>}
                   {webhooks.length > 0 && <div className="divide-y divide-surface-800 rounded-lg border border-surface-800">{webhooks.map(hook => <div key={hook.id} className="flex items-center gap-3 px-3 py-3"><div className="min-w-0 flex-1"><p className="truncate text-xs font-medium text-surface-200">{hook.url}</p><p className="mt-1 text-[10px] text-surface-500">{hook.events.join(" · ")}</p></div><Badge variant={hook.active && hook.healthStatus === "healthy" ? "success" : "warning"} size="sm">{hook.active ? hook.healthStatus.replace(/_/g, " ") : "disabled"}</Badge><ConfirmAction label="Remove" onConfirm={() => revokeWebhook(hook.id)}/></div>)}</div>}
                 </div>
@@ -567,15 +556,15 @@ export default function SettingsPage() {
             {/* Security */}
             {activeSection === "security" && (
               <div className="space-y-5"><div><h2 className="text-lg font-bold text-surface-50">Security</h2><p className="text-sm text-surface-500 mt-0.5">Protect your account</p></div>{actionError && <div className="rounded-lg border border-red-500/20 bg-red-500/10 px-3 py-2 text-xs text-red-400">{actionError}</div>}
-                <div className="rounded-xl border border-surface-800 bg-surface-900/50 p-5 space-y-4"><h3 className="text-sm font-semibold text-surface-200">Two-Factor Authentication</h3><div className="flex items-center justify-between"><div><p className="text-xs font-medium text-surface-200">Managed by NxtGen Space</p><a className="text-xs text-brand-400 hover:text-brand-300" target="_blank" rel="noreferrer" href="https://space.nxtgen-stack.com/settings/security">Open Space security settings</a></div><Shield size={18} className="text-surface-600"/></div></div>
-                <div className="rounded-xl border border-surface-800 bg-surface-900/50 p-5 space-y-4"><h3 className="text-sm font-semibold text-surface-200">Change Password</h3><input type="password" value={passwordForm.currentPassword} onChange={e => setPasswordForm(f => ({ ...f, currentPassword: e.target.value }))} placeholder="Current Password" className="w-full h-9 rounded-lg border border-surface-700 bg-surface-800 px-3 text-sm text-surface-100 placeholder:text-surface-600 focus:outline-none focus:border-brand-500"/><input type="password" value={passwordForm.newPassword} onChange={e => setPasswordForm(f => ({ ...f, newPassword: e.target.value }))} placeholder="New Password" className="w-full h-9 rounded-lg border border-surface-700 bg-surface-800 px-3 text-sm text-surface-100 placeholder:text-surface-600 focus:outline-none focus:border-brand-500"/><input type="password" value={passwordForm.confirmPassword} onChange={e => setPasswordForm(f => ({ ...f, confirmPassword: e.target.value }))} placeholder="Confirm New Password" className="w-full h-9 rounded-lg border border-surface-700 bg-surface-800 px-3 text-sm text-surface-100 placeholder:text-surface-600 focus:outline-none focus:border-brand-500"/><Button variant="gradient" size="sm" loading={saving} onClick={updatePassword}>Update Password</Button></div>
+                {session?.app?.securityUrl && <div className="flex items-center justify-between gap-3 rounded-xl border border-surface-800 bg-surface-900/50 p-5"><div><h3 className="text-sm font-semibold text-surface-200">Two-factor sign-in</h3><a className="text-xs text-brand-400 hover:text-brand-300" target="_blank" rel="noreferrer" href={session.app.securityUrl}>Open account security</a></div><Shield size={18} className="text-surface-600"/></div>}
+                <div className="space-y-3 rounded-xl border border-surface-800 bg-surface-900/50 p-5"><h3 className="text-sm font-semibold text-surface-200">Password</h3><p className="text-xs leading-5 text-surface-400">We email you a secure link to set a new password.</p><Link href="/forgot-password" className="inline-flex h-9 items-center rounded-lg border border-surface-700 px-3.5 text-sm font-medium text-surface-300 hover:border-surface-600 hover:text-surface-100">Change password</Link></div>
                 <div className="rounded-xl border border-surface-800 bg-surface-900/50 p-5"><h3 className="text-sm font-semibold text-surface-200 mb-3">Active Sessions</h3><div className="flex items-center justify-between rounded-lg border border-surface-800 px-3 py-2.5"><div><p className="text-xs font-medium text-surface-200">Current Session</p><p className="text-[11px] text-surface-500">Active now</p></div><Badge variant="success" size="sm">Current</Badge></div></div>
               </div>
             )}
 
             {/* Notifications */}
             {activeSection === "notifications" && (
-              <div className="space-y-5"><div><h2 className="text-lg font-bold text-surface-50">Notifications</h2><p className="text-sm text-surface-500 mt-0.5">Changes save immediately</p></div>{(["email", "inApp"] as const).map(channel => <div key={channel} className="rounded-xl border border-surface-800 bg-surface-900/50 overflow-hidden"><div className="border-b border-surface-800 px-5 py-3"><h3 className="text-sm font-semibold text-surface-200">{channel === "email" ? "Email Notifications" : "In-App Notifications"}</h3></div><div className="divide-y divide-surface-800">{NOTIFICATION_EVENTS.map(([key, label]) => <div key={key} className="flex items-center justify-between px-5 py-3"><span className="text-xs text-surface-300">{label}</span><button onClick={() => { const next = { ...notifications, [channel]: { ...notifications[channel], [key]: !notifications[channel][key] } }; saveNotifications(next); }} className={cn("relative h-5 w-9 rounded-full transition-colors", notifications[channel][key] ? "bg-brand-500" : "bg-surface-700")}><span className={cn("absolute top-0.5 h-4 w-4 rounded-full bg-white transition-transform", notifications[channel][key] ? "translate-x-4" : "translate-x-0.5")}/></button></div>)}</div></div>)}</div>
+              <div className="space-y-5"><div><h2 className="text-lg font-bold text-surface-50">Notifications</h2><p className="text-sm text-surface-500 mt-0.5">Changes save immediately</p></div>{(["email", "inApp"] as const).map(channel => <div key={channel} className="rounded-xl border border-surface-800 bg-surface-900/50 overflow-hidden"><div className="border-b border-surface-800 px-5 py-3"><h3 className="text-sm font-semibold text-surface-200">{channel === "email" ? "Email Notifications" : "In-App Notifications"}</h3></div><div className="divide-y divide-surface-800">{NOTIFICATION_EVENTS.map(([key, label]) => <div key={key} className="flex items-center justify-between px-5 py-3"><span className="text-xs text-surface-300">{label}</span><button role="switch" aria-checked={notifications[channel][key]} aria-label={label} onClick={() => { const next = { ...notifications, [channel]: { ...notifications[channel], [key]: !notifications[channel][key] } }; saveNotifications(next); }} className={cn("relative h-5 w-9 shrink-0 rounded-full transition-colors", notifications[channel][key] ? "bg-brand-500" : "bg-surface-700")}><span className={cn("absolute left-0 top-0.5 h-4 w-4 rounded-full bg-white transition-transform", notifications[channel][key] ? "translate-x-4" : "translate-x-0.5")}/></button></div>)}</div></div>)}</div>
             )}
 
             {/* Growth & CAC */}
@@ -686,15 +675,14 @@ export default function SettingsPage() {
 
             {/* Appearance */}
             {activeSection === "appearance" && (
-              <div className="space-y-5"><div><h2 className="text-lg font-bold text-surface-50">Appearance</h2><p className="text-sm text-surface-500 mt-0.5">Adjust information density and motion</p></div><div className="rounded-xl border border-surface-800 bg-surface-900/50 p-5 space-y-5"><div><p className="text-xs font-semibold text-surface-300 mb-3">Layout density</p><div className="grid grid-cols-2 gap-3">{(["comfortable", "compact"] as const).map(value => <button key={value} onClick={() => saveAppearance({ ...appearance, density: value })} className={cn("rounded-xl border p-4 text-left", appearance.density === value ? "border-brand-500 bg-brand-500/10" : "border-surface-700 bg-surface-800/50")}><p className="text-xs font-semibold capitalize text-surface-200">{value}</p><p className="mt-1 text-[11px] text-surface-500">{value === "comfortable" ? "More space between interface elements" : "Fit more data on each screen"}</p></button>)}</div></div><div className="flex items-center justify-between border-t border-surface-800 pt-4"><div><p className="text-xs font-semibold text-surface-200">Reduce motion</p><p className="text-[11px] text-surface-500">Minimize transitions and animated effects</p></div><button onClick={() => saveAppearance({ ...appearance, reduceMotion: !appearance.reduceMotion })} className={cn("relative h-5 w-9 rounded-full", appearance.reduceMotion ? "bg-brand-500" : "bg-surface-700")}><span className={cn("absolute top-0.5 h-4 w-4 rounded-full bg-white transition-transform", appearance.reduceMotion ? "translate-x-4" : "translate-x-0.5")}/></button></div></div></div>
+              <div className="space-y-5"><div><h2 className="text-lg font-bold text-surface-50">Appearance</h2><p className="text-sm text-surface-500 mt-0.5">Adjust information density and motion</p></div><div className="rounded-xl border border-surface-800 bg-surface-900/50 p-5 space-y-5"><div><p className="text-xs font-semibold text-surface-300 mb-3">Layout density</p><div className="grid grid-cols-2 gap-3">{(["comfortable", "compact"] as const).map(value => <button key={value} onClick={() => saveAppearance({ ...appearance, density: value })} className={cn("rounded-xl border p-4 text-left", appearance.density === value ? "border-brand-500 bg-brand-500/10" : "border-surface-700 bg-surface-800/50")}><p className="text-xs font-semibold capitalize text-surface-200">{value}</p><p className="mt-1 text-[11px] text-surface-500">{value === "comfortable" ? "More space between interface elements" : "Fit more data on each screen"}</p></button>)}</div></div><div className="flex items-center justify-between border-t border-surface-800 pt-4"><div><p className="text-xs font-semibold text-surface-200">Reduce motion</p><p className="text-[11px] text-surface-500">Minimize transitions and animated effects</p></div><button role="switch" aria-checked={appearance.reduceMotion} aria-label="Reduce motion" onClick={() => saveAppearance({ ...appearance, reduceMotion: !appearance.reduceMotion })} className={cn("relative h-5 w-9 shrink-0 rounded-full", appearance.reduceMotion ? "bg-brand-500" : "bg-surface-700")}><span className={cn("absolute left-0 top-0.5 h-4 w-4 rounded-full bg-white transition-transform", appearance.reduceMotion ? "translate-x-4" : "translate-x-0.5")}/></button></div></div></div>
             )}
           </div>
         </div>
       </div>
 
       <Modal open={showKeyModal} onClose={() => setShowKeyModal(false)} title="Generate API key"><div className="space-y-4 p-5"><Input label="Key name" value={keyName} onChange={e => setKeyName(e.target.value)} placeholder="Production integration"/><div className="flex justify-end gap-2"><Button variant="outline" onClick={() => setShowKeyModal(false)}>Cancel</Button><Button variant="primary" loading={saving} onClick={generateKey}>Generate key</Button></div></div></Modal>
-      <Modal open={showPlanModal} onClose={() => setShowPlanModal(false)} title="Change plan" width="max-w-3xl"><div className="p-5"><div className="grid grid-cols-3 gap-3">{[{name:"Starter",price:"$29",desc:"3 funnels · 5k contacts · 10k emails/mo"},{name:"Growth",price:"$79",desc:"Unlimited funnels · 25k contacts · 50k emails/mo",popular:true},{name:"Scale",price:"$199",desc:"100k contacts · 250k emails/mo · A/B testing"},{name:"Agency",price:"$499",desc:"Unlimited workspaces · White-label · SLA"}].map(plan => <div key={plan.name} className={`rounded-xl border p-4 relative ${plan.popular?"border-brand-500 bg-brand-500/5":"border-surface-800 bg-surface-950"}`}>{plan.popular&&<span className="absolute -top-2.5 left-1/2 -translate-x-1/2 rounded-full bg-brand-500 px-2.5 py-0.5 font-mono text-[9px] font-bold text-white tracking-wider">POPULAR</span>}<p className="text-sm font-semibold text-surface-100">{plan.name}</p><p className="mt-2 text-2xl font-bold text-surface-50">{plan.price}<span className="text-xs font-normal text-surface-500">/mo</span></p><p className="mt-1 text-[11px] text-surface-500">{plan.desc}</p><Button className="mt-4" size="sm" fullWidth onClick={() => window.open("https://space.nxtgen-stack.com/billing", "_blank", "noopener,noreferrer")}>Select Plan</Button></div>)}</div><p className="mt-4 text-xs text-surface-500">Plan changes are completed through NxtGen Space billing or by emailing <a className="text-brand-400" href="mailto:hello@nxtgen-stack.com">hello@nxtgen-stack.com</a>.</p></div></Modal>
-      <Modal open={!!integrationModal} onClose={() => setIntegrationModal(null)} title={`${integrationModal ?? "Integration"} setup`} width="max-w-lg">{integrationModal === "Stripe" ? <div className="space-y-4 p-5"><p className="text-xs leading-5 text-surface-400">Credentials are verified directly with Stripe before the connector is stored. The webhook remains unverified until Stripe sends a valid signed event.</p><Input label="Secret Key" type="password" value={stripeForm.secretKey} onChange={e => setStripeForm(f => ({ ...f, secretKey: e.target.value }))} placeholder="sk_live_..."/><Input label="Publishable Key" value={stripeForm.publishableKey} onChange={e => setStripeForm(f => ({ ...f, publishableKey: e.target.value }))} placeholder="pk_live_..."/><Input label="Webhook Signing Secret" type="password" value={stripeForm.webhookSecret} onChange={e => setStripeForm(f => ({ ...f, webhookSecret: e.target.value }))} placeholder="whsec_..."/><Button variant="primary" fullWidth loading={saving} onClick={() => connectIntegration("Stripe")}>Verify and save</Button></div> : <div className="space-y-4 p-5"><p className="text-sm leading-6 text-surface-300">This connector is not implemented until its provider authentication and validation requirements are available.</p><div className="rounded-lg border border-surface-800 bg-surface-950 p-3"><p className="text-[11px] font-semibold text-surface-300">Required owner inputs</p><ul className="mt-2 space-y-1 text-[11px] text-surface-500">{(integrationStatuses[(integrationModal ?? "").toLowerCase().replace(/\s+/g, "-")]?.requirements ?? ["Provider application credentials and approval"]).map(item => <li key={item}>• {item}</li>)}</ul></div><Button variant="outline" fullWidth onClick={() => setIntegrationModal(null)}>Close</Button></div>}</Modal>
+      <Modal open={!!integrationModal} onClose={() => setIntegrationModal(null)} title={`${integrationModal ?? "Integration"} setup`} width="max-w-lg">{integrationModal === "Stripe" ? <div className="space-y-4 p-5"><p className="text-xs leading-5 text-surface-400">Credentials are verified directly with Stripe before the connector is stored. The webhook remains unverified until Stripe sends a valid signed event.</p><Input label="Secret Key" type="password" value={stripeForm.secretKey} onChange={e => setStripeForm(f => ({ ...f, secretKey: e.target.value }))} placeholder="sk_live_..."/><Input label="Publishable Key" value={stripeForm.publishableKey} onChange={e => setStripeForm(f => ({ ...f, publishableKey: e.target.value }))} placeholder="pk_live_..."/><Input label="Webhook Signing Secret" type="password" value={stripeForm.webhookSecret} onChange={e => setStripeForm(f => ({ ...f, webhookSecret: e.target.value }))} placeholder="whsec_..."/><Button variant="primary" fullWidth loading={saving} onClick={() => connectIntegration("Stripe")}>Verify and save</Button></div> : <div className="space-y-4 p-5"><p className="text-sm leading-6 text-surface-300">{integrationModal === "Resend" ? "Your administrator sets this up in the app's deployment settings." : "This connection is not available yet."}</p><div className="rounded-lg border border-surface-800 bg-surface-950 p-3"><p className="text-[11px] font-semibold text-surface-300">What is needed</p><ul className="mt-2 space-y-1 text-[11px] text-surface-500">{(integrationStatuses[(integrationModal ?? "").toLowerCase().replace(/\s+/g, "-")]?.requirements ?? ["Provider application credentials and approval"]).map(item => <li key={item}>• {item}</li>)}</ul></div><Button variant="outline" fullWidth onClick={() => setIntegrationModal(null)}>Close</Button></div>}</Modal>
       {toast && <Toast message={toast}/>}
 
       {/* Invite Member Modal */}
@@ -703,7 +691,7 @@ export default function SettingsPage() {
           <div className="w-full max-w-md rounded-2xl border border-surface-700 bg-surface-900 shadow-2xl">
             <div className="flex items-center justify-between px-5 py-4 border-b border-surface-800">
               <h3 className="text-sm font-bold text-surface-50">Invite Team Member</h3>
-              <button onClick={() => setShowInvite(false)} className="text-surface-500 hover:text-surface-300 transition-colors">
+              <button onClick={() => setShowInvite(false)} aria-label="Close" className="text-surface-500 hover:text-surface-300 transition-colors">
                 <X size={16} />
               </button>
             </div>
@@ -717,10 +705,10 @@ export default function SettingsPage() {
               <Select label="Role" value={inviteForm.role}
                 onChange={e => setInviteForm(f => ({ ...f, role: e.target.value }))}
                 options={[
-                  { value: "admin",   label: "Admin — full access" },
-                  { value: "manager", label: "Manager — team & deals" },
-                  { value: "member",  label: "Member — standard access" },
-                  { value: "viewer",  label: "Viewer — read only" },
+                  { value: "admin",   label: "Admin: full access" },
+                  { value: "manager", label: "Manager: team & deals" },
+                  { value: "member",  label: "Member: standard access" },
+                  { value: "viewer",  label: "Viewer: read only" },
                 ]} />
 
               {inviteResult && (

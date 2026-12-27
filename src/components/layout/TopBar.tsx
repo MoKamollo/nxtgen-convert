@@ -18,6 +18,7 @@ import {
   Inbox,
   LogOut,
   Mail,
+  Menu,
   PanelLeftClose,
   PanelLeftOpen,
   Plus,
@@ -29,6 +30,9 @@ import {
 interface TopBarProps {
   collapsed: boolean;
   onToggleCollapse: () => void;
+  menuId: string;
+  menuOpen: boolean;
+  onOpenMenu: () => void;
 }
 
 interface NotificationItem {
@@ -63,9 +67,9 @@ const CREATE_LINKS = [
   { label: "Article", path: "/support/kb?create=true", icon: FileText },
 ];
 
-export function TopBar({ collapsed, onToggleCollapse }: TopBarProps) {
+export function TopBar({ collapsed, onToggleCollapse, menuId, menuOpen, onOpenMenu }: TopBarProps) {
   const router = useRouter();
-  const { session } = useSession();
+  const { session, loading } = useSession();
   const [searchOpen, setSearchOpen] = useState(false);
   const [search, setSearch] = useState("");
   const [notifOpen, setNotifOpen] = useState(false);
@@ -148,10 +152,19 @@ export function TopBar({ collapsed, onToggleCollapse }: TopBarProps) {
   }
 
   return (
-    <header className="h-14 shrink-0 flex items-center gap-3 border-b border-surface-800 bg-surface-950/80 backdrop-blur-sm px-4 z-20">
+    <header className="h-14 shrink-0 flex items-center gap-1.5 border-b border-surface-800 bg-surface-950/95 px-2 z-20 lg:gap-3 lg:px-4">
+      <button
+        onClick={onOpenMenu}
+        aria-label="Open menu"
+        aria-expanded={menuOpen}
+        aria-controls={menuId}
+        className="flex h-11 w-11 items-center justify-center rounded-lg text-surface-300 hover:text-surface-100 lg:hidden"
+      >
+        <Menu size={20} />
+      </button>
       <button
         onClick={onToggleCollapse}
-        className="text-surface-500 hover:text-surface-300 transition-colors"
+        className="hidden text-surface-500 transition-colors hover:text-surface-300 lg:block"
         title={collapsed ? "Expand sidebar" : "Collapse sidebar"}
       >
         {collapsed ? <PanelLeftOpen size={18} /> : <PanelLeftClose size={18} />}
@@ -161,14 +174,15 @@ export function TopBar({ collapsed, onToggleCollapse }: TopBarProps) {
 
       <button
         onClick={() => setSearchOpen(true)}
+        aria-label="Search modules"
         className={cn(
           "flex items-center gap-2 rounded-lg border border-surface-800 bg-surface-900/50 px-3 h-8",
           "text-xs text-surface-500 hover:text-surface-300 hover:border-surface-700 transition-all",
-          "w-48 lg:w-64",
+          "justify-center sm:w-48 sm:justify-start lg:w-64",
         )}
       >
         <Search size={13} />
-        <span className="flex-1 text-left">Search modules</span>
+        <span className="hidden flex-1 text-left sm:inline">Search modules</span>
         <kbd className="hidden sm:flex items-center gap-0.5 text-[10px] text-surface-600 bg-surface-800 rounded px-1 py-0.5">
           <Command size={10} /> K
         </kbd>
@@ -177,6 +191,7 @@ export function TopBar({ collapsed, onToggleCollapse }: TopBarProps) {
       <div className="relative">
         <button
           onClick={() => { setCreateOpen((value) => !value); setNotifOpen(false); }}
+          aria-label="Create"
           className="flex items-center gap-1.5 rounded-lg gradient-brand h-8 px-3 text-xs font-semibold text-white hover:opacity-90 transition-opacity shadow-sm shadow-brand-500/30"
         >
           <Plus size={14} />
@@ -215,7 +230,7 @@ export function TopBar({ collapsed, onToggleCollapse }: TopBarProps) {
         {notifOpen && (
           <>
             <button aria-label="Close notifications" className="fixed inset-0 z-40 cursor-default" onClick={() => setNotifOpen(false)} />
-            <div className="absolute right-0 top-10 z-50 w-80 rounded-xl border border-surface-700 bg-surface-900 shadow-2xl shadow-black/40 animate-slide-in">
+            <div className="fixed inset-x-3 top-14 z-50 sm:absolute sm:inset-x-auto sm:right-0 sm:top-10 sm:w-80 rounded-xl border border-surface-700 bg-surface-900 shadow-2xl shadow-black/40 animate-slide-in">
               <div className="flex items-center justify-between px-4 py-3 border-b border-surface-800">
                 <span className="text-sm font-semibold text-surface-100">Notifications</span>
                 {unreadCount > 0 && <Badge variant="danger" size="sm">{unreadCount} unread</Badge>}
@@ -256,9 +271,12 @@ export function TopBar({ collapsed, onToggleCollapse }: TopBarProps) {
       <div className="relative">
         <button
           onClick={() => { setUserOpen((v) => !v); setNotifOpen(false); setCreateOpen(false); }}
+          aria-label="Account menu"
           className="flex items-center gap-2 rounded-lg px-2 py-1 hover:bg-surface-800/60 transition-colors"
         >
-          <Avatar name={userName} size="sm" status="online" />
+          {loading
+            ? <span role="status" aria-label="Loading account" className="h-7 w-7 animate-pulse rounded-full bg-surface-800" />
+            : <Avatar name={userName} size="sm" status="online" />}
           <ChevronDown size={12} className="text-surface-600" />
         </button>
         {userOpen && (

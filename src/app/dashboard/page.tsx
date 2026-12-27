@@ -25,7 +25,7 @@ const DEFAULT_KPIS = {
   winRate: { value: 0, change: 0, trend: "neutral" as const },
   churnRate: { value: 0, available: false, change: 0, trend: "neutral" as const },
   cac: { value: 0, change: 0, trend: "neutral" as const },
-  ltv: { value: 0, change: 0, trend: "neutral" as const },
+  ltv: { value: 0, available: false, change: 0, trend: "neutral" as const },
   nps: { value: 0, available: false, change: 0, trend: "neutral" as const },
   openTickets: { value: 0, change: 0, trend: "neutral" as const },
   activeWorkflows: { value: 0, enrolled: 0 },

@@ -226,8 +226,8 @@ function InboxPageInner() {
 
   return (
     <AppLayout>
-      <div className="flex h-[calc(100vh-3.5rem)] animate-fade-in">
-        <aside className="w-[340px] shrink-0 border-r border-surface-800 flex flex-col bg-surface-950/30">
+      <div className="flex animate-fade-in flex-col lg:h-[calc(100dvh-3.5rem)] lg:flex-row">
+        <aside className="flex max-h-[60dvh] w-full shrink-0 flex-col border-b border-surface-800 lg:max-h-none lg:w-[340px] lg:border-b-0 lg:border-r bg-surface-950/30">
           <div className="p-3 border-b border-surface-800 space-y-3">
             <div className="flex items-center justify-between gap-3">
               <div className="flex items-center gap-2">
@@ -245,7 +245,7 @@ function InboxPageInner() {
                 className="w-full h-8 rounded-lg border border-surface-700 bg-surface-900 pl-8 pr-3 text-xs text-surface-200 placeholder:text-surface-600 focus:outline-none focus:border-brand-500"
               />
             </div>
-            <div className="grid grid-cols-4 gap-1">
+            <div className="grid grid-cols-4 gap-1 sm:grid-cols-4">
               {(["all", "email", "notification", "unread"] as Tab[]).map((value) => (
                 <button
                   key={value}

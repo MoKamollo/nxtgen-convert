@@ -176,7 +176,7 @@ export default function Social() {
         ) : (
           <>
             <div className="flex items-center justify-between gap-3">
-              <div className="flex items-center gap-2">
+              <div className="flex min-w-0 max-w-full flex-wrap items-center gap-2">
                 <FilterTabs
                   value={platform}
                   onChange={setPlatform}
@@ -200,7 +200,7 @@ export default function Social() {
                   ]}
                 />
               </div>
-              <div className="flex items-center gap-2">
+              <div className="flex min-w-0 max-w-full flex-wrap items-center gap-2">
                 <SearchField
                   value={search}
                   onChange={setSearch}

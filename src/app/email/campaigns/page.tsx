@@ -2,6 +2,8 @@
 import { AppLayout } from "@/components/layout/AppLayout";
 import { ConfirmAction, Toast } from "@/components/modules/ModulePrimitives";
 import { StatusBadge } from "@/components/ui/Badge";
+import { DeliveryLog } from "@/components/email/DeliveryLog";
+import { SenderFields, SendingNotice, useSenderOptions } from "@/components/email/SenderFields";
 import { Button } from "@/components/ui/Button";
 import { formatNumber, formatPercent, timeAgo, cn } from "@/lib/utils";
 import { apiFetch, apiUrl } from "@/lib/org";
@@ -49,6 +51,9 @@ export default function CampaignsPage() {
   const [launching, setLaunching] = useState<string | null>(null);
   const [form, setForm] = useState({ name: "", type: "email", subject: "", fromName: "", fromEmail: "" });
   const [actionError, setActionError] = useState("");
+  const [formError, setFormError] = useState("");
+  const [logFor, setLogFor] = useState<Campaign | null>(null);
+  const senders = useSenderOptions();
 
   const load = useCallback(() => {
     apiFetch(apiUrl("/api/campaigns"))
@@ -62,7 +67,8 @@ export default function CampaignsPage() {
     e.preventDefault();
     if (!form.name.trim()) return;
     setSaving(true);
-    await apiFetch(apiUrl("/api/campaigns"), {
+    setFormError("");
+    const response = await apiFetch(apiUrl("/api/campaigns"), {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
@@ -74,6 +80,11 @@ export default function CampaignsPage() {
       }),
     });
     setSaving(false);
+    if (!response.ok) {
+      const body = await response.json().catch(() => ({}));
+      setFormError(body.error ?? "The campaign could not be saved");
+      return;
+    }
     setShowModal(false);
     setForm({ name: "", type: "email", subject: "", fromName: "", fromEmail: "" });
     load();
@@ -145,7 +156,9 @@ export default function CampaignsPage() {
           </div>
         </div>
 
-        {/* Summary Stats — derived from real campaign data */}
+        <SendingNotice options={senders} />
+
+        {/* Summary stats, derived from real campaign data */}
         {(() => {
           const sent = allCampaigns.reduce((s, c) => s + (c.stats?.sent ?? 0), 0);
           const sentCampaigns = allCampaigns.filter(c => (c.stats?.sent ?? 0) > 0);
@@ -181,7 +194,7 @@ export default function CampaignsPage() {
         })()}
 
         {/* Toolbar */}
-        <div className="flex items-center gap-3">
+        <div className="flex flex-wrap items-center gap-3">
           <div className="relative max-w-xs w-full">
             <Search size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-surface-500 pointer-events-none" />
             <input
@@ -315,12 +328,14 @@ export default function CampaignsPage() {
                       </div>
                     )}
                     <button
+                      aria-label="Campaign actions"
                       onClick={(e) => { e.stopPropagation(); setActiveMenu(activeMenu === campaign.id ? null : campaign.id); }}
                       className="flex h-7 w-7 items-center justify-center rounded-lg text-surface-500 hover:text-surface-300 hover:bg-surface-800 transition-all">
                       <MoreHorizontal size={14} />
                     </button>
                     {activeMenu === campaign.id && (
                       <div className="absolute right-0 top-8 z-20 w-36 rounded-lg border border-surface-700 bg-surface-900 shadow-xl py-1">
+                        {campaign.status !== "draft" && <button onClick={() => { setLogFor(campaign); setActiveMenu(null); }} className="w-full px-3 py-1.5 text-left text-xs text-surface-300 hover:bg-surface-800">Delivery log</button>}
                         <div className="px-2 py-1"><ConfirmAction onConfirm={() => handleDelete(campaign.id)} /></div>
                       </div>
                     )}
@@ -353,6 +368,7 @@ export default function CampaignsPage() {
         )}
 
       </div>
+      {logFor && <DeliveryLog campaign={logFor} onClose={() => setLogFor(null)} />}
       {showModal && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm">
           <div className="w-full max-w-md rounded-2xl border border-surface-700 bg-surface-900 shadow-2xl">
@@ -376,25 +392,13 @@ export default function CampaignsPage() {
                   <div>
                     <label className="block text-xs font-semibold text-surface-400 mb-1.5">Subject line</label>
                     <input value={form.subject} onChange={e => setForm(p => ({ ...p, subject: e.target.value }))}
-                      placeholder="e.g. Don't miss this offer 🎯"
+                      placeholder="e.g. Don't miss this offer"
                       className="w-full h-9 rounded-lg border border-surface-700 bg-surface-800 px-3 text-sm text-surface-100 placeholder:text-surface-600 focus:outline-none focus:border-brand-500" />
                   </div>
-                  <div className="grid grid-cols-2 gap-3">
-                    <div>
-                      <label className="block text-xs font-semibold text-surface-400 mb-1.5">From name</label>
-                      <input value={form.fromName} onChange={e => setForm(p => ({ ...p, fromName: e.target.value }))}
-                        placeholder="Your Name"
-                        className="w-full h-9 rounded-lg border border-surface-700 bg-surface-800 px-3 text-sm text-surface-100 placeholder:text-surface-600 focus:outline-none focus:border-brand-500" />
-                    </div>
-                    <div>
-                      <label className="block text-xs font-semibold text-surface-400 mb-1.5">From email</label>
-                      <input type="email" value={form.fromEmail} onChange={e => setForm(p => ({ ...p, fromEmail: e.target.value }))}
-                        placeholder="you@company.com"
-                        className="w-full h-9 rounded-lg border border-surface-700 bg-surface-800 px-3 text-sm text-surface-100 placeholder:text-surface-600 focus:outline-none focus:border-brand-500" />
-                    </div>
-                  </div>
+                  <SenderFields options={senders} fromName={form.fromName} fromEmail={form.fromEmail} onChange={(sender) => setForm((value) => ({ ...value, ...sender }))} />
                 </>
               )}
+              {formError && <p role="alert" className="rounded-lg border border-red-500/20 bg-red-500/10 px-3 py-2 text-xs text-red-300">{formError}</p>}
               <div className="flex justify-end gap-2 pt-2">
                 <button type="button" onClick={() => setShowModal(false)}
                   className="h-9 px-4 rounded-lg border border-surface-700 text-sm text-surface-400 hover:text-surface-200 hover:bg-surface-800 transition-colors">Cancel</button>

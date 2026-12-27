@@ -133,10 +133,10 @@ export default function CalendarPage() {
 
   return (
     <AppLayout>
-      <div className="flex h-[calc(100vh-3.5rem)] animate-fade-in">
+      <div className="flex animate-fade-in flex-col lg:h-[calc(100dvh-3.5rem)] lg:flex-row">
         {/* Calendar */}
-        <div className="flex-1 flex flex-col p-6">
-          <div className="flex items-center justify-between mb-5">
+        <div className="flex min-h-[32rem] min-w-0 flex-1 flex-col p-4 lg:p-6">
+          <div className="mb-5 flex flex-wrap items-center justify-between gap-3">
             <div className="flex items-center gap-3">
               <h1 className="text-2xl font-bold text-surface-50">Calendar</h1>
               <div className="flex items-center rounded-lg border border-surface-700 bg-surface-900 p-0.5">
@@ -148,7 +148,7 @@ export default function CalendarPage() {
                 ))}
               </div>
             </div>
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2">
               <div className="flex items-center gap-1">
                 <button onClick={() => setCurrentDate(new Date(year, month - 1))}
                   className="flex h-7 w-7 items-center justify-center rounded-lg text-surface-500 hover:text-surface-300 hover:bg-surface-800 transition-all">
@@ -211,7 +211,7 @@ export default function CalendarPage() {
         </div>
 
         {/* Sidebar */}
-        <div className="w-72 shrink-0 border-l border-surface-800 p-4 space-y-4 overflow-y-auto">
+        <div className="w-full shrink-0 border-t lg:w-72 lg:border-l lg:border-t-0 border-surface-800 p-4 space-y-4 overflow-y-auto">
           <div>
             <h3 className="text-sm font-semibold text-surface-200">Today</h3>
             <p className="text-xs text-surface-500 mt-0.5">{today.toLocaleDateString("en-US", { weekday: "long", month: "long", day: "numeric" })}</p>

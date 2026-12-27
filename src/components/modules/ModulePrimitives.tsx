@@ -6,29 +6,29 @@ import { AlertCircle, Loader2, Search, X, type LucideIcon } from "lucide-react";
 import { useState, type ReactNode } from "react";
 
 export function ModuleHeader({ title, description, action }: { title: string; description: string; action?: ReactNode }) {
-  return <div className="flex items-start justify-between gap-4">
-    <div><h1 className="text-2xl font-bold tracking-tight text-surface-50">{title}</h1><p className="mt-1 text-sm text-surface-500">{description}</p></div>
+  return <div className="flex flex-wrap items-start justify-between gap-4">
+    <div className="min-w-0"><h1 className="text-2xl font-bold tracking-tight text-surface-50">{title}</h1><p className="mt-1 text-sm text-surface-500">{description}</p></div>
     {action}
   </div>;
 }
 
 export function StatGrid({ stats, columns = 4 }: { stats: Array<{ label: string; value: ReactNode; icon: LucideIcon; hint?: string; tone?: "brand" | "green" | "violet" | "amber" | "red" }>; columns?: 3 | 4 | 5 | 6 }) {
-  const grid = { 3: "grid-cols-3", 4: "grid-cols-4", 5: "grid-cols-5", 6: "grid-cols-6" }[columns];
+  const grid = { 3: "sm:grid-cols-3", 4: "sm:grid-cols-2 lg:grid-cols-4", 5: "sm:grid-cols-2 lg:grid-cols-5", 6: "sm:grid-cols-2 lg:grid-cols-6" }[columns];
   const tone = {
     brand: "bg-brand-500/10 text-brand-400", green: "bg-emerald-500/10 text-emerald-400", violet: "bg-violet-500/10 text-violet-400", amber: "bg-amber-500/10 text-amber-400", red: "bg-red-500/10 text-red-400",
   };
-  return <div className={cn("grid gap-4", grid)}>{stats.map((stat, index) => { const Icon = stat.icon; const classes = tone[stat.tone ?? (["brand", "green", "violet", "amber", "red"] as const)[index % 5]]; return <div key={stat.label} className="rounded-xl border border-surface-800 bg-surface-900/50 p-4">
+  return <div className={cn("grid grid-cols-2 gap-3 sm:gap-4", grid)}>{stats.map((stat, index) => { const Icon = stat.icon; const classes = tone[stat.tone ?? (["brand", "green", "violet", "amber", "red"] as const)[index % 5]]; return <div key={stat.label} className="rounded-xl border border-surface-800 bg-surface-900/50 p-4">
     <div className="mb-2 flex items-center gap-2"><span className={cn("flex h-7 w-7 items-center justify-center rounded-lg", classes)}><Icon size={14} /></span><span className="text-xs text-surface-500">{stat.label}</span></div>
     <div className="text-xl font-bold text-surface-100">{stat.value}</div>{stat.hint && <p className="mt-1 text-[10px] text-surface-600">{stat.hint}</p>}
   </div>; })}</div>;
 }
 
 export function SearchField({ value, onChange, placeholder = "Search..." }: { value: string; onChange: (value: string) => void; placeholder?: string }) {
-  return <div className="relative w-72"><Search size={14} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-surface-500" /><input value={value} onChange={event => onChange(event.target.value)} placeholder={placeholder} className="h-9 w-full rounded-lg border border-surface-700 bg-surface-900 pl-9 pr-3 text-xs text-surface-200 placeholder:text-surface-600 focus:border-brand-500 focus:outline-none" /></div>;
+  return <div className="relative w-full sm:w-72"><Search size={14} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-surface-500" /><input value={value} onChange={event => onChange(event.target.value)} placeholder={placeholder} className="h-9 w-full rounded-lg border border-surface-700 bg-surface-900 pl-9 pr-3 text-xs text-surface-200 placeholder:text-surface-600 focus:border-brand-500 focus:outline-none" /></div>;
 }
 
 export function FilterTabs({ value, onChange, options }: { value: string; onChange: (value: string) => void; options: Array<{ value: string; label: string; count?: number }> }) {
-  return <div className="flex items-center gap-1 rounded-lg border border-surface-800 bg-surface-900/60 p-1">{options.map(option => <button key={option.value} onClick={() => onChange(option.value)} className={cn("rounded-md px-3 py-1.5 text-xs transition-colors", value === option.value ? "bg-surface-700 text-surface-100" : "text-surface-500 hover:text-surface-300")}>{option.label}{option.count !== undefined && <span className="ml-1 text-[10px] opacity-70">{option.count}</span>}</button>)}</div>;
+  return <div className="flex max-w-full items-center gap-1 overflow-x-auto rounded-lg border border-surface-800 bg-surface-900/60 p-1">{options.map(option => <button key={option.value} onClick={() => onChange(option.value)} className={cn("rounded-md px-3 py-1.5 text-xs transition-colors", value === option.value ? "bg-surface-700 text-surface-100" : "text-surface-500 hover:text-surface-300")}>{option.label}{option.count !== undefined && <span className="ml-1 text-[10px] opacity-70">{option.count}</span>}</button>)}</div>;
 }
 
 export function LoadingState() { return <div className="flex items-center justify-center py-20"><Loader2 size={22} className="animate-spin text-surface-500" /></div>; }
@@ -37,7 +37,7 @@ export function EmptyState({ icon: Icon, title, description, action }: { icon: L
 
 export function Modal({ open, onClose, title, children, width = "max-w-lg" }: { open: boolean; onClose: () => void; title: string; children: ReactNode; width?: string }) {
   if (!open) return null;
-  return <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 backdrop-blur-sm"><div className={cn("max-h-[90vh] w-full overflow-y-auto rounded-2xl border border-surface-700 bg-surface-900 shadow-2xl", width)}><div className="sticky top-0 z-10 flex items-center justify-between border-b border-surface-800 bg-surface-900 px-5 py-4"><h2 className="text-sm font-bold text-surface-100">{title}</h2><button onClick={onClose} className="text-surface-500 hover:text-surface-200"><X size={16} /></button></div>{children}</div></div>;
+  return <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 backdrop-blur-sm"><div role="dialog" aria-modal="true" aria-label={title} className={cn("max-h-[90dvh] w-full overflow-y-auto rounded-2xl border border-surface-700 bg-surface-900 shadow-2xl", width)}><div className="sticky top-0 z-10 flex items-center justify-between border-b border-surface-800 bg-surface-900 px-5 py-4"><h2 className="text-sm font-bold text-surface-100">{title}</h2><button onClick={onClose} aria-label="Close" className="text-surface-500 hover:text-surface-200"><X size={16} /></button></div>{children}</div></div>;
 }
 
 export function Field({ label, children, hint }: { label: string; children: ReactNode; hint?: string }) { return <label className="block"><span className="mb-1.5 block text-xs font-medium text-surface-400">{label}</span>{children}{hint && <span className="mt-1 block text-[10px] text-surface-600">{hint}</span>}</label>; }

@@ -2,6 +2,7 @@
 import { useState, useEffect } from "react";
 import { useParams } from "next/navigation";
 import Image from "next/image";
+import { LOGO } from "@/components/ui/BrandLogo";
 
 export default function NpsSurveyPage() {
   const { token } = useParams<{ token: string }>();
@@ -49,7 +50,7 @@ export default function NpsSurveyPage() {
   const feedbackLabel = score === null
     ? "Any additional comments? (optional)"
     : score >= 9
-      ? "What do you love most about NxtGen Convergence?"
+      ? "What do you love most about us?"
       : score <= 6
         ? "What could we do better?"
         : "What would make us a 10 for you?";
@@ -62,7 +63,7 @@ export default function NpsSurveyPage() {
 
         {/* Header bar */}
         <div style={{ background: "linear-gradient(135deg,#1e1b4b,#312e81)", padding: "24px 36px", display: "flex", alignItems: "center", gap: 12 }}>
-          <Image src="/nxtgen-logo.png" alt="NxtGen" width={160} height={32} className="h-8 w-auto" priority />
+          <Image src={LOGO.dark.src} alt="NxtGen Convergence" width={LOGO.dark.width} height={LOGO.dark.height} className="h-10 w-auto" priority />
         </div>
 
         {/* Content */}
@@ -98,7 +99,7 @@ export default function NpsSurveyPage() {
                 How likely are you to recommend us?
               </h1>
               <p style={{ color: "#64748b", fontSize: 14, margin: "0 0 32px", lineHeight: 1.6 }}>
-                On a scale of 0 to 10 — 0 being not at all likely, 10 being extremely likely.
+                On a scale of 0 to 10, where 0 is not at all likely and 10 is extremely likely.
               </p>
 
               {/* Score row — all 11 in one line */}
@@ -167,14 +168,13 @@ export default function NpsSurveyPage() {
               </button>
 
               <p style={{ color: "#334155", fontSize: 11, textAlign: "center", margin: "16px 0 0" }}>
-                Your response is anonymous and helps us improve.
+                Your answer helps us improve.
               </p>
             </>
           )}
         </div>
       </div>
 
-      <p style={{ color: "#1e293b", fontSize: 11, marginTop: 24 }}>Powered by NxtGen Stack</p>
     </div>
   );
 }
