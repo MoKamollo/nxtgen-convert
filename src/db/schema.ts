@@ -9,6 +9,7 @@ import {
   uuid,
   pgEnum,
   index,
+  primaryKey,
   uniqueIndex,
 } from "drizzle-orm/pg-core";
 import { relations } from "drizzle-orm";
@@ -112,6 +113,38 @@ export const subscriptionPlanEnum = pgEnum("subscription_plan", [
 
 // ─── Core Tables ─────────────────────────────────────────────────────────────
 
+export const appSettings = pgTable("app_settings", {
+  key: text("key").primaryKey(),
+  value: text("value").default("").notNull(),
+  description: text("description").default("").notNull(),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
+});
+
+export const plans = pgTable("plans", {
+  key: text("key").primaryKey(),
+  name: text("name").notNull(),
+  sortOrder: integer("sort_order").notNull(),
+  currency: text("currency").default("USD").notNull(),
+  monthlyPriceCents: integer("monthly_price_cents"),
+  yearlyPriceCents: integer("yearly_price_cents"),
+  contactSales: boolean("contact_sales").default(false).notNull(),
+  isActive: boolean("is_active").default(true).notNull(),
+  contactLimit: integer("contact_limit"),
+  seatLimit: integer("seat_limit"),
+  aiRequestLimit: integer("ai_request_limit"),
+  emailSendLimit: integer("email_send_limit"),
+  workflowMessageLimit: integer("workflow_message_limit"),
+  provisionalFields: text("provisional_fields").array().default([]).notNull(),
+  features: text("features").array().default([]).notNull(),
+  createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
+});
+
+export const planAliases = pgTable("plan_aliases", {
+  alias: text("alias").primaryKey(),
+  planKey: text("plan_key").references(() => plans.key, { onUpdate: "cascade" }),
+});
+
 export const organizations = pgTable("organizations", {
   id: uuid("id").primaryKey().defaultRandom(),
   name: text("name").notNull(),
@@ -121,7 +154,15 @@ export const organizations = pgTable("organizations", {
   website: text("website"),
   industry: text("industry"),
   size: text("size"),
-  plan: subscriptionPlanEnum("plan").default("starter"),
+  /** Old enum, kept so the previous release still runs. New code reads planKey. */
+  legacyPlan: subscriptionPlanEnum("plan").default("starter"),
+  /** Null means an old plan name the owner has not mapped yet: no limits apply. */
+  planKey: text("plan_key").references(() => plans.key, { onUpdate: "cascade" }).default("starter"),
+  planSource: text("plan_source").default("space").notNull(),
+  planCheckedAt: timestamp("plan_checked_at", { withTimezone: true }),
+  planOverrides: jsonb("plan_overrides").default({}).notNull(),
+  legacyFeatures: boolean("legacy_features").default(false).notNull(),
+  postalAddress: text("postal_address"),
   settings: jsonb("settings").default({}),
   createdAt: timestamp("created_at").defaultNow().notNull(),
   updatedAt: timestamp("updated_at").defaultNow().notNull(),
@@ -137,7 +178,7 @@ export const users = pgTable("users", {
   role: userRoleEnum("role").default("member"),
   jobTitle: text("job_title"),
   phone: text("phone"),
-  timezone: text("timezone").default("America/New_York"),
+  timezone: text("timezone"),
   preferences: jsonb("preferences").default({}),
   lastActiveAt: timestamp("last_active_at"),
   authVersion: integer("auth_version").default(1).notNull(),
@@ -1581,3 +1622,55 @@ export const dealsRelations = relations(deals, ({ one, many }) => ({
   }),
   activities: many(activities),
 }));
+
+export const usageCounters = pgTable("usage_counters", {
+  organizationId: uuid("organization_id").references(() => organizations.id, { onDelete: "cascade" }).notNull(),
+  period: text("period").notNull(),
+  metric: text("metric").notNull(),
+  used: integer("used").default(0).notNull(),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
+}, (table) => [primaryKey({ columns: [table.organizationId, table.period, table.metric] })]);
+
+export const sendingDomains = pgTable("sending_domains", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  organizationId: uuid("organization_id").references(() => organizations.id, { onDelete: "cascade" }).notNull(),
+  domain: text("domain").notNull(),
+  provider: text("provider").default("resend").notNull(),
+  providerDomainId: text("provider_domain_id").notNull(),
+  status: text("status").default("pending").notNull(),
+  dnsRecords: jsonb("dns_records").default([]).notNull(),
+  addresses: text("addresses").array().default([]).notNull(),
+  createdByUserId: uuid("created_by_user_id").references(() => users.id),
+  verifiedAt: timestamp("verified_at", { withTimezone: true }),
+  lastCheckedAt: timestamp("last_checked_at", { withTimezone: true }),
+  createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
+}, (table) => [uniqueIndex("sending_domains_domain_uidx").on(table.domain)]);
+
+export const contactImportBatches = pgTable("contact_import_batches", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  organizationId: uuid("organization_id").references(() => organizations.id, { onDelete: "cascade" }).notNull(),
+  createdByUserId: uuid("created_by_user_id").references(() => users.id),
+  fileName: text("file_name"),
+  consentBasis: text("consent_basis").notNull(),
+  consentStatement: text("consent_statement"),
+  totalRows: integer("total_rows").default(0).notNull(),
+  insertedRows: integer("inserted_rows").default(0).notNull(),
+  skippedRows: integer("skipped_rows").default(0).notNull(),
+  createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+});
+
+export const termsAcceptances = pgTable("terms_acceptances", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  emailHash: text("email_hash").notNull(),
+  userId: uuid("user_id").references(() => users.id, { onDelete: "cascade" }),
+  termsVersion: text("terms_version"),
+  termsUrl: text("terms_url"),
+  privacyUrl: text("privacy_url"),
+  source: text("source").notNull(),
+  ipHash: text("ip_hash"),
+  selectedPlanKey: text("selected_plan_key").references(() => plans.key, { onUpdate: "cascade" }),
+  selectedBillingPeriod: text("selected_billing_period"),
+  acceptedAt: timestamp("accepted_at", { withTimezone: true }).defaultNow().notNull(),
+  claimedAt: timestamp("claimed_at", { withTimezone: true }),
+});
