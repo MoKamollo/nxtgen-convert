@@ -1,3 +1,4 @@
+import { isSesConfigured } from "@/lib/ses";
 import { and, count, desc, eq, gte, inArray } from "drizzle-orm";
 import { NextRequest, NextResponse } from "next/server";
 import { db } from "@/db";
@@ -79,6 +80,7 @@ export const GET = withApiGuard(async (request: NextRequest) => {
     connectors,
     recentErrors: recentEvents,
     capabilities: {
+      sesSendingConfigured: isSesConfigured(),
       resendSendingConfigured: Boolean(process.env.RESEND_API_KEY),
       resendWebhookConfigured: Boolean(process.env.RESEND_WEBHOOK_SECRET),
       stripeConnector: {

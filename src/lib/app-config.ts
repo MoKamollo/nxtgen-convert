@@ -14,6 +14,7 @@ const SETTINGS = {
   termsUrl: ["terms_url", "TERMS_URL"],
   privacyUrl: ["privacy_url", "PRIVACY_URL"],
   refundUrl: ["refund_url", "REFUND_URL"],
+  refundDays: ["refund_days", "REFUND_DAYS"],
   termsVersion: ["terms_version", "TERMS_VERSION"],
   commandCenterUrl: ["command_center_url", "COMMAND_CENTER_URL"],
   brainUrl: ["brain_url", "BRAIN_URL"],
@@ -26,6 +27,7 @@ const SETTINGS = {
   spaceGoogleOauthPath: ["space_google_oauth_path", "SPACE_GOOGLE_OAUTH_PATH"],
   spaceVerifyTokenPath: ["space_verify_token_path", "SPACE_VERIFY_TOKEN_PATH"],
   spaceProductKey: ["space_product_key", "SPACE_PRODUCT_KEY"],
+  spaceUnpaidPlan: ["space_unpaid_plan", "SPACE_UNPAID_PLAN"],
   spaceBillingUrl: ["space_billing_url", "SPACE_BILLING_URL"],
   spaceSecurityUrl: ["space_security_url", "SPACE_SECURITY_URL"],
   logoOnDark: ["logo_on_dark", "LOGO_ON_DARK"],
@@ -82,7 +84,7 @@ export async function spaceUrl(endpoint: SpaceEndpoint): Promise<string> {
 
 /** What the browser may see. */
 export type PublicConfig = Pick<AppConfig,
-  "brandName" | "marketingUrl" | "contactUrl" | "supportEmail" | "termsUrl" | "privacyUrl" | "refundUrl" | "commandCenterUrl" | "logoOnDark" | "logoOnLight" | "authBackground">
+  "brandName" | "marketingUrl" | "contactUrl" | "supportEmail" | "termsUrl" | "privacyUrl" | "refundUrl" | "refundDays" | "commandCenterUrl" | "logoOnDark" | "logoOnLight" | "authBackground">
   & { securityUrl: string; billingPortalUrl: string };
 
 export async function getPublicConfig(): Promise<PublicConfig> {
@@ -95,6 +97,7 @@ export async function getPublicConfig(): Promise<PublicConfig> {
     termsUrl: config.termsUrl,
     privacyUrl: config.privacyUrl,
     refundUrl: config.refundUrl,
+    refundDays: config.refundDays,
     commandCenterUrl: config.commandCenterUrl,
     logoOnDark: config.logoOnDark,
     logoOnLight: config.logoOnLight,

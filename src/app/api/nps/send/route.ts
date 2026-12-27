@@ -4,8 +4,8 @@ import { db } from "@/db";
 import { npsResponses, contacts, emailSuppressions, organizations } from "@/db/schema";
 import { getAppConfig } from "@/lib/app-config";
 import { recipientTrackingId } from "@/lib/email-tracking";
-import { reserveUsage } from "@/lib/entitlements";
-import { EMAIL_NOT_CONFIGURED, isEmailConfigured, resolveSender, sendEmail } from "@/lib/mailer";
+import { PlanLimitError } from "@/lib/plan-rules";
+import { EMAIL_NOT_CONFIGURED, isEmailConfigured, pausedResponse, resolveSender, sendCustomerEmail } from "@/lib/mailer";
 import { appendToBody, escapeHtml, marketingFooter, POSTAL_ADDRESS_REQUIRED, unsubscribeHeaders } from "@/lib/marketing-email";
 import { contactUnsubscribeUrl } from "@/lib/unsubscribe";
 import { eq, and } from "drizzle-orm";
@@ -41,7 +41,6 @@ async function POSTHandler(request: NextRequest) {
   if (!postalAddress) return NextResponse.json({ error: POSTAL_ADDRESS_REQUIRED }, { status: 409 });
   const appUrl = config.appUrl || request.nextUrl.origin;
   const from = await resolveSender(orgId, { fromName: organization.name });
-  const reservation = await reserveUsage(orgId, "email_sends");
 
   const token = randomUUID();
   await db.insert(npsResponses).values({ organizationId: orgId, contactId: body.contactId, token });
@@ -104,7 +103,7 @@ async function POSTHandler(request: NextRequest) {
 </html>`;
 
   try {
-    await sendEmail({
+    await sendCustomerEmail(orgId, {
       from: from.from,
       ...(from.replyTo ? { replyTo: from.replyTo } : {}),
       to: contact.email,
@@ -113,9 +112,11 @@ async function POSTHandler(request: NextRequest) {
       headers: unsubscribeHeaders(unsubscribeUrl, config.unsubscribeEmail || config.supportEmail),
     });
   } catch (error) {
-    console.error("[nps/send] email failed:", error);
-    await reservation.release();
     await db.delete(npsResponses).where(and(eq(npsResponses.token, token), eq(npsResponses.organizationId, orgId)));
+    if (error instanceof PlanLimitError) throw error;
+    const paused = pausedResponse(error);
+    if (paused) return NextResponse.json(paused, { status: 403 });
+    console.error("[nps/send] email failed:", error);
     return NextResponse.json({ error: "The survey email could not be sent. Try again in a few minutes." }, { status: 502 });
   }
 

@@ -6,7 +6,7 @@ import { organizationInvitations, organizationMemberships, organizations, users 
 import { withApiGuard } from "@/lib/api-guard";
 import { getAppConfig } from "@/lib/app-config";
 import { assertSeatCapacity } from "@/lib/entitlements";
-import { EMAIL_NOT_CONFIGURED, isEmailConfigured, platformSender, sendEmail } from "@/lib/mailer";
+import { isSystemEmailConfigured, sendSystemEmail, SYSTEM_EMAIL_NOT_CONFIGURED } from "@/lib/mailer";
 import { escapeHtml } from "@/lib/marketing-email";
 import { hashSensitive } from "@/lib/request-security";
 
@@ -21,7 +21,7 @@ async function POSTHandler(request: NextRequest) {
   const role = String(body.role ?? "member");
   if (!name || !/^\S+@\S+\.\S+$/.test(email)) return NextResponse.json({ error: "Name and a valid email are required" }, { status: 400 });
   if (!VALID_ROLES.has(role)) return NextResponse.json({ error: "Invalid role" }, { status: 400 });
-  if (!isEmailConfigured()) return NextResponse.json({ error: EMAIL_NOT_CONFIGURED }, { status: 503 });
+  if (!isSystemEmailConfigured()) return NextResponse.json({ error: SYSTEM_EMAIL_NOT_CONFIGURED }, { status: 503 });
 
   const [existingMember] = await db.select({ id: organizationMemberships.id }).from(organizationMemberships)
     .innerJoin(users, eq(users.id, organizationMemberships.userId))
@@ -55,7 +55,7 @@ async function POSTHandler(request: NextRequest) {
   const appUrl = config.appUrl || request.nextUrl.origin;
   const acceptUrl = `${appUrl}/invite/accept?token=${encodeURIComponent(rawToken)}`;
   try {
-    await sendEmail({ from: await platformSender(), to: email, subject: `Invitation to ${org.name}`, html: `
+    await sendSystemEmail({ to: email, subject: `Invitation to ${org.name}`, html: `
       <div style="font-family:Inter,Arial,sans-serif;max-width:520px;margin:auto;padding:32px;background:#080f1e;color:#f8fafc;border-radius:12px">
         <h1 style="font-size:22px;margin:0 0 12px">Join ${escapeHtml(org.name)}</h1>
         <p style="color:#94a3b8;line-height:1.6">You have been invited to ${escapeHtml(config.brandName)} as <strong>${role}</strong>. Sign in or create your account, then accept the invitation.</p>

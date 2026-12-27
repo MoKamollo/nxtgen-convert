@@ -12,6 +12,7 @@ type Domain = { id: string; domain: string; status: string; dnsRecords: DnsRecor
 export function SendingDomains({ notify }: { notify: (message: string) => void }) {
   const [domains, setDomains] = useState<Domain[] | null>(null);
   const [configured, setConfigured] = useState(true);
+  const [allowed, setAllowed] = useState(true);
   const [platformSender, setPlatformSender] = useState<string | null>(null);
   const [name, setName] = useState("");
   const [address, setAddress] = useState<Record<string, string>>({});
@@ -25,6 +26,7 @@ export function SendingDomains({ notify }: { notify: (message: string) => void }
       if (!response.ok) throw new Error(body.error);
       setDomains(body.data);
       setConfigured(body.configured);
+      setAllowed(body.allowed);
       setPlatformSender(body.platformSender);
     } catch (cause) {
       setError(cause instanceof Error && cause.message ? cause.message : "Sending domains could not be loaded");
@@ -68,10 +70,11 @@ export function SendingDomains({ notify }: { notify: (message: string) => void }
         <p className="mt-1 text-xs leading-5 text-surface-400">Verify your domain to send from your own address. {platformSender ? `Until then, email goes from ${platformSender} with your name, and replies come to you.` : "Until then, email goes from the default address with your name, and replies come to you."}</p>
       </div>
       {error && <ErrorState message={error} />}
-      {!configured && <p className="rounded-lg border border-amber-500/20 bg-amber-500/10 px-3 py-2 text-xs text-amber-200">Email sending is not set up yet, so domains cannot be added.</p>}
+      {!allowed && <p className="rounded-lg border border-brand-500/20 bg-brand-500/10 px-3 py-2 text-xs text-surface-200">Your own sending domain is not in your plan. Open Billing to upgrade.</p>}
+      {allowed && !configured && <p className="rounded-lg border border-amber-500/20 bg-amber-500/10 px-3 py-2 text-xs text-amber-200">Email sending is not set up yet, so domains cannot be added.</p>}
       <form onSubmit={addDomain} className="flex flex-wrap gap-2">
         <input required value={name} onChange={(event) => setName(event.target.value)} aria-label="Domain" placeholder="example.com" className={`${inputClass} min-w-48 flex-1`} />
-        <Button type="submit" icon={Plus} variant="primary" loading={busy === "add"} disabled={!configured}>Add domain</Button>
+        <Button type="submit" icon={Plus} variant="primary" loading={busy === "add"} disabled={!configured || !allowed}>Add domain</Button>
       </form>
       {!domains ? <LoadingState /> : domains.map((domain) => {
         const verified = domain.status === "verified";

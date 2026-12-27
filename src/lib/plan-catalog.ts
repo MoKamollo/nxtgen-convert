@@ -12,7 +12,10 @@ export async function getPlanCatalog(): Promise<Catalog> {
       monthly_price_cents AS "monthlyPriceCents", yearly_price_cents AS "yearlyPriceCents",
       contact_sales AS "contactSales", is_active AS "isActive", contact_limit AS "contactLimit",
       seat_limit AS "seatLimit", ai_request_limit AS "aiRequestLimit", email_send_limit AS "emailSendLimit",
-      workflow_message_limit AS "workflowMessageLimit", features FROM plans`),
+      daily_email_limit AS "dailyEmailLimit",
+      workflow_limit AS "workflowLimit", pipeline_limit AS "pipelineLimit", client_workspace_limit AS "clientWorkspaceLimit",
+      email_badge AS "emailBadge", bounce_pause_bps AS "bouncePauseBps", complaint_pause_bps AS "complaintPauseBps",
+      coming_soon AS "comingSoon", features FROM plans`),
     pool.query<{ alias: string; planKey: string | null }>(`SELECT alias, plan_key AS "planKey" FROM plan_aliases`),
   ]);
   const catalog = { plans: sortPlans(plans.rows), aliases: new Map(aliases.rows.map((row) => [row.alias, row.planKey])) };

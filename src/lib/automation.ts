@@ -3,8 +3,7 @@ import { and, desc, eq, inArray, lt, lte, or, sql } from "drizzle-orm";
 import { db, withTenantDatabase } from "@/db";
 import { getAppConfig } from "@/lib/app-config";
 import { recipientTrackingId } from "@/lib/email-tracking";
-import { reserveUsage } from "@/lib/entitlements";
-import { EMAIL_NOT_CONFIGURED, isEmailConfigured, resolveSender, sendEmail } from "@/lib/mailer";
+import { EMAIL_NOT_CONFIGURED, isEmailConfigured, resolveSender, sendCustomerEmail } from "@/lib/mailer";
 import { appendToBody, escapeHtml, marketingFooter, POSTAL_ADDRESS_REQUIRED, unsubscribeHeaders } from "@/lib/marketing-email";
 import { publishQStashMessage } from "@/lib/qstash";
 import { contactUnsubscribeUrl } from "@/lib/unsubscribe";
@@ -127,14 +126,7 @@ async function executeStep(
       headers = unsubscribeHeaders(unsubscribeUrl, config.unsubscribeEmail || config.supportEmail);
     }
     const sender = await resolveSender(orgId, { fromName: organization?.name });
-    const reservation = await reserveUsage(orgId, "workflow_messages");
-    let sent: { id: string | null };
-    try {
-      sent = await sendEmail({ from: sender.from, ...(sender.replyTo ? { replyTo: sender.replyTo } : {}), to: contact.email, subject, html, headers, idempotencyKey });
-    } catch (error) {
-      await reservation.release();
-      throw error;
-    }
+    const sent = await sendCustomerEmail(orgId, { from: sender.from, ...(sender.replyTo ? { replyTo: sender.replyTo } : {}), to: contact.email, subject, html, headers });
     return { providerMessageId: sent.id ?? undefined, result: { purpose } };
   }
 

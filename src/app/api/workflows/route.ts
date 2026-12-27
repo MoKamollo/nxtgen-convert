@@ -3,6 +3,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { db } from "@/db";
 import { workflows } from "@/db/schema";
 import { withApiGuard } from "@/lib/api-guard";
+import { assertWorkflowCapacity } from "@/lib/entitlements";
 import { validateWorkflowDefinition } from "@/lib/workflow-validation";
 import { createDraftWorkflowVersion } from "@/lib/workflow-versions";
 
@@ -24,6 +25,7 @@ async function POSTHandler(request: NextRequest) {
   } catch (error) {
     return NextResponse.json({ error: error instanceof Error ? error.message : "Invalid workflow" }, { status: 400 });
   }
+  await assertWorkflowCapacity(orgId);
   const [workflow] = await db.insert(workflows).values({
     organizationId: orgId,
     name,

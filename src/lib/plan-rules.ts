@@ -1,6 +1,6 @@
 // Pure plan logic. No prices, limits or plan names live here: they come from the plans table.
 
-export type LimitMetric = "contacts" | "seats" | "ai_requests" | "email_sends" | "workflow_messages";
+export type LimitMetric = "contacts" | "seats" | "ai_requests" | "email_sends" | "daily_emails" | "workflows";
 
 export type PlanRow = {
   key: string;
@@ -15,28 +15,36 @@ export type PlanRow = {
   seatLimit: number | null;
   aiRequestLimit: number | null;
   emailSendLimit: number | null;
-  workflowMessageLimit: number | null;
+  dailyEmailLimit: number | null;
+  workflowLimit: number | null;
+  pipelineLimit: number | null;
+  clientWorkspaceLimit: number | null;
+  emailBadge: boolean;
+  bouncePauseBps: number | null;
+  complaintPauseBps: number | null;
+  comingSoon: string[];
   features: string[];
 };
 
 export type PlanLimits = Record<LimitMetric, number | null>;
 
 export const FEATURE_LABELS: Record<string, string> = {
-  ai_revenue_assistance: "AI revenue assistance",
-  crm_pipeline: "CRM and pipeline",
-  consent_timeline: "Consent and timeline governance",
-  email_campaigns: "Email campaigns and broadcasts",
-  analytics: "Analytics",
-  ai_workflow_drafting: "AI workflow drafting",
-  commerce: "Commerce and subscription visibility",
-  customer_success: "Customer success",
-  developer_api: "Developer API and webhooks",
-  journey_orchestration: "Journey orchestration",
-  segmentation: "Segmentation",
-  support_nps: "Support and NPS",
-  loyalty: "Loyalty, referral and fraud controls",
-  personalization: "Personalization",
-  governance: "Security, tenancy, audit and release governance",
+  crm_pipeline: "Contacts, companies and deals",
+  email_campaigns: "Email campaigns and sequences",
+  ai_revenue_assistance: "AI assistant",
+  consent_timeline: "Consent records and customer history",
+  analytics: "Sales, customer and campaign reports",
+  sending_domain: "Your own sending domain",
+  developer_api: "API and webhooks",
+  ai_workflow_drafting: "AI workflow builder",
+  commerce: "Products, orders and subscriptions",
+  customer_success: "Customer health scores",
+  journey_orchestration: "Workflows with branches and A/B tests",
+  segmentation: "Contact segments",
+  support_nps: "Support tickets and customer surveys",
+  loyalty: "Loyalty, referrals and fraud checks",
+  personalization: "Personalized content",
+  governance: "Audit log and security controls",
 };
 
 const METRIC_LABELS: Record<LimitMetric, string> = {
@@ -44,7 +52,8 @@ const METRIC_LABELS: Record<LimitMetric, string> = {
   seats: "team seats",
   ai_requests: "AI requests a month",
   email_sends: "emails a month",
-  workflow_messages: "workflow emails a month",
+  daily_emails: "emails a day",
+  workflows: "workflows",
 };
 
 // First match wins, so longer prefixes come before the shorter ones they extend.
@@ -54,6 +63,7 @@ const API_FEATURES: Array<[prefix: string, feature: string]> = [
   ["/api/public/v1", "developer_api"],
   ["/api/api-keys", "developer_api"],
   ["/api/webhooks", "developer_api"],
+  ["/api/integrations/sending-domains", "sending_domain"],
   ["/api/products", "commerce"],
   ["/api/orders", "commerce"],
   ["/api/subscriptions", "commerce"],
@@ -82,10 +92,12 @@ function featureFor(rules: Array<[string, string]>, pathname: string): string | 
   return rules.find(([prefix]) => pathname === prefix || pathname.startsWith(`${prefix}/`))?.[1] ?? null;
 }
 
-/** Turning a key or webhook off must work on every plan, so deletes stay open. */
+/** Turning a key, webhook or domain off must work on every plan, and Settings reads the domain list on every plan. */
 export function apiFeature(pathname: string, method: string): string | null {
   const feature = featureFor(API_FEATURES, pathname);
-  return feature === "developer_api" && method.toUpperCase() === "DELETE" ? null : feature;
+  const verb = method.toUpperCase();
+  if (verb === "DELETE" && (feature === "developer_api" || feature === "sending_domain")) return null;
+  return verb === "GET" && feature === "sending_domain" ? null : feature;
 }
 
 export function pageFeature(pathname: string): string | null {
@@ -117,7 +129,8 @@ export function planLimits(plan: PlanRow, overrides: unknown): PlanLimits {
     seats: pick("seat_limit", plan.seatLimit),
     ai_requests: pick("ai_request_limit", plan.aiRequestLimit),
     email_sends: pick("email_send_limit", plan.emailSendLimit),
-    workflow_messages: pick("workflow_message_limit", plan.workflowMessageLimit),
+    daily_emails: pick("daily_email_limit", plan.dailyEmailLimit),
+    workflows: pick("workflow_limit", plan.workflowLimit),
   };
 }
 
@@ -185,7 +198,7 @@ export function limitError(input: { plans: PlanRow[]; planKey: string | null; pl
 export function featureError(plans: PlanRow[], feature: string): PlanLimitError {
   const upgrade = planForFeature(plans, feature);
   const label = FEATURE_LABELS[feature] ?? "This feature";
-  const message = upgrade ? `${label} is included from the ${upgrade.name} plan. Upgrade to use it.` : `${label} is not included in your plan. Contact sales to add it.`;
+  const message = upgrade ? `Not in your plan: ${label}. Upgrade to ${upgrade.name} to use it.` : `Not in your plan: ${label}. Contact sales to add it.`;
   return new PlanLimitError(message, { code: "feature_locked", feature, upgradePlan: upgradeRef(upgrade) });
 }
 
@@ -198,12 +211,44 @@ export type PublicPlan = {
   yearlyPrice: number | null;
   yearlyPricePerMonth: number | null;
   yearlySavingPercent: number | null;
+  /** With a price, a null limit means unlimited. */
   contactLimit: number | null;
+  emailLimit: number | null;
+  dailyEmailLimit: number | null;
   seatLimit: number | null;
+  aiRequestLimit: number | null;
+  workflowLimit: number | null;
+  pipelineLimit: number | null;
+  clientWorkspaceLimit: number | null;
+  emailBadge: boolean;
+  ownSendingDomain: boolean;
+  apiAccess: boolean;
+  /** The lines every pricing card shows. */
+  highlights: string[];
 };
 
+const amount = (value: number | null, one: string, many: string) =>
+  value === null ? `Unlimited ${many}` : `${value.toLocaleString("en-US")} ${value === 1 ? one : many}`;
+
+function planHighlights(plan: PlanRow, brandName: string): string[] {
+  const domain = plan.features.includes("sending_domain"), api = plan.features.includes("developer_api");
+  const simple = plan.features.includes("journey_orchestration") ? "" : "simple ";
+  return [
+    amount(plan.contactLimit, "contact", "contacts"),
+    `${amount(plan.emailSendLimit, "email", "emails")} a month${plan.dailyEmailLimit === null ? "" : `, up to ${plan.dailyEmailLimit.toLocaleString("en-US")} a day`}`,
+    amount(plan.seatLimit, "user", "users"),
+    `${amount(plan.aiRequestLimit, "AI request", "AI requests")} a month`,
+    amount(plan.workflowLimit, `${simple}workflow`, `${simple}workflows`),
+    ...(plan.pipelineLimit === null ? [] : [amount(plan.pipelineLimit, "sales pipeline", "sales pipelines")]),
+    ...(domain ? ["Your own sending domain"] : []),
+    ...(api ? ["API and webhooks"] : []),
+    ...(plan.emailBadge ? [`Small "Sent with ${brandName}" line in emails`] : ["No branding in your emails"]),
+    ...(plan.clientWorkspaceLimit === null ? [] : [`${amount(plan.clientWorkspaceLimit, "client workspace", "client workspaces")}${plan.comingSoon.includes("client_workspaces") ? " (coming soon)" : ""}`]),
+  ];
+}
+
 /** Safe to publish. A Contact Sales plan never carries a price or a limit. */
-export function toPublicPlan(plan: PlanRow): PublicPlan {
+export function toPublicPlan(plan: PlanRow, brandName = "us"): PublicPlan {
   const hidden = plan.contactSales || plan.monthlyPriceCents === null || plan.yearlyPriceCents === null;
   return {
     key: plan.key,
@@ -215,8 +260,43 @@ export function toPublicPlan(plan: PlanRow): PublicPlan {
     yearlyPricePerMonth: hidden ? null : Math.round(plan.yearlyPriceCents! / 12) / 100,
     yearlySavingPercent: hidden || !plan.monthlyPriceCents ? null : Math.round((1 - plan.yearlyPriceCents! / (plan.monthlyPriceCents * 12)) * 100),
     contactLimit: hidden ? null : plan.contactLimit,
+    emailLimit: hidden ? null : plan.emailSendLimit,
+    dailyEmailLimit: hidden ? null : plan.dailyEmailLimit,
     seatLimit: hidden ? null : plan.seatLimit,
+    aiRequestLimit: hidden ? null : plan.aiRequestLimit,
+    workflowLimit: hidden ? null : plan.workflowLimit,
+    pipelineLimit: hidden ? null : plan.pipelineLimit,
+    clientWorkspaceLimit: hidden ? null : plan.clientWorkspaceLimit,
+    emailBadge: plan.emailBadge,
+    ownSendingDomain: plan.features.includes("sending_domain"),
+    apiAccess: plan.features.includes("developer_api"),
+    highlights: hidden ? ["Custom limits"] : planHighlights(plan, brandName),
   };
+}
+
+export type SendingHealth = { sent: number; bounces: number; complaints: number };
+const MIN_BOUNCES = 5;
+const MIN_COMPLAINTS = 2;
+
+/** One bad address on a small list is normal, so a pause also needs a minimum count. */
+export function pauseReason(plan: Pick<PlanRow, "bouncePauseBps" | "complaintPauseBps">, health: SendingHealth): "bounces" | "complaints" | null {
+  const over = (count: number, limit: number | null, minimum: number) =>
+    limit !== null && count >= minimum && count * 10_000 >= limit * Math.max(1, health.sent);
+  if (over(health.complaints, plan.complaintPauseBps, MIN_COMPLAINTS)) return "complaints";
+  return over(health.bounces, plan.bouncePauseBps, MIN_BOUNCES) ? "bounces" : null;
+}
+
+/** What a sign-in plan name does to a workspace. Null leaves the plan as it is. */
+export function planFromSignIn(input: { match: PlanMatch | null; raw: unknown; unpaidName: string; current: string | null; isNew: boolean; plans: PlanRow[] }): string | null {
+  const { match, plans } = input;
+  if (!match || match.status === "pending") return null;
+  const lowest = sortPlans(plans.filter((plan) => plan.isActive))[0]?.key ?? null;
+  if (match.status === "unknown") return input.isNew ? lowest : null;
+  const unpaid = Boolean(input.unpaidName) && String(input.raw ?? "").trim().toLowerCase() === input.unpaidName.trim().toLowerCase();
+  if (!unpaid) return match.key;
+  // The account service gives this name to accounts that never paid, so it must not hand out a paid plan.
+  if (input.isNew) return lowest;
+  return input.current === lowest ? null : match.key;
 }
 
 export type BillingPeriod = "monthly" | "yearly";

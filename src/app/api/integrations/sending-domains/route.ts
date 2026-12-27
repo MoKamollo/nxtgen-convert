@@ -3,10 +3,10 @@ import { NextRequest, NextResponse } from "next/server";
 import { db } from "@/db";
 import { sendingDomains } from "@/db/schema";
 import { withApiGuard } from "@/lib/api-guard";
-import { getAppConfig } from "@/lib/app-config";
-import { EMAIL_NOT_CONFIGURED, isEmailConfigured } from "@/lib/mailer";
+import { getEntitlements } from "@/lib/entitlements";
+import { customerPlatformSender, EMAIL_NOT_CONFIGURED, isEmailConfigured } from "@/lib/mailer";
 import { emailDomain, normalizeDomain, parseSender } from "@/lib/sender-address";
-import { createProviderDomain, removeProviderDomain } from "@/lib/sending-domains";
+import { createProviderDomain, DomainTakenError, removeProviderDomain } from "@/lib/sending-domains";
 
 const MAX_DOMAINS = 10;
 
@@ -16,7 +16,8 @@ async function GETHandler(request: NextRequest) {
     id: sendingDomains.id, domain: sendingDomains.domain, status: sendingDomains.status, dnsRecords: sendingDomains.dnsRecords,
     addresses: sendingDomains.addresses, verifiedAt: sendingDomains.verifiedAt, lastCheckedAt: sendingDomains.lastCheckedAt,
   }).from(sendingDomains).where(eq(sendingDomains.organizationId, orgId)).orderBy(asc(sendingDomains.domain));
-  return NextResponse.json({ data, configured: isEmailConfigured(), platformSender: parseSender((await getAppConfig()).defaultSender)?.email ?? null });
+  const [platform, { features }] = await Promise.all([customerPlatformSender(), getEntitlements(orgId)]);
+  return NextResponse.json({ data, allowed: features.includes("sending_domain"), configured: isEmailConfigured(), platformSender: parseSender(platform)?.email ?? null });
 }
 
 async function POSTHandler(request: NextRequest) {
@@ -27,7 +28,7 @@ async function POSTHandler(request: NextRequest) {
   if (!domain) return NextResponse.json({ error: "Enter a domain such as example.com" }, { status: 400 });
 
   // The platform's own sending domain is shared by every workspace, so no workspace may claim it.
-  const platform = parseSender((await getAppConfig()).defaultSender);
+  const platform = parseSender(await customerPlatformSender());
   const platformDomain = platform ? emailDomain(platform.email) : "";
   if (platformDomain && (domain === platformDomain || domain.endsWith(`.${platformDomain}`) || platformDomain.endsWith(`.${domain}`))) {
     return NextResponse.json({ error: "This domain cannot be added" }, { status: 409 });
@@ -40,11 +41,13 @@ async function POSTHandler(request: NextRequest) {
   try {
     created = await createProviderDomain(domain);
   } catch (error) {
+    if (error instanceof DomainTakenError) return NextResponse.json({ error: error.message }, { status: 409 });
     return NextResponse.json({ error: `The email provider did not accept this domain: ${error instanceof Error ? error.message : "unknown error"}` }, { status: 502 });
   }
   const [row] = await db.insert(sendingDomains).values({
     organizationId: orgId,
     domain,
+    provider: "ses",
     providerDomainId: created.id,
     status: created.status === "verified" ? "verified" : "pending",
     verifiedAt: created.status === "verified" ? new Date() : null,

@@ -16,7 +16,7 @@ const HEADERS = {
 export async function GET() {
   try {
     const [{ plans }, config] = await Promise.all([getPlanCatalog(), getAppConfig()]);
-    return NextResponse.json({ plans: plans.filter((plan) => plan.isActive).map(toPublicPlan), contactUrl: config.contactUrl || null }, { headers: HEADERS });
+    return NextResponse.json({ plans: plans.filter((plan) => plan.isActive).map((plan) => toPublicPlan(plan, config.brandName || undefined)), contactUrl: config.contactUrl || null, refund: config.refundUrl ? { days: Number(config.refundDays) || null, url: config.refundUrl } : null }, { headers: HEADERS });
   } catch (error) {
     console.error("[public-plans]", error);
     return NextResponse.json({ error: "Plans are temporarily unavailable" }, { status: 503, headers: { ...HEADERS, "Cache-Control": "no-store" } });

@@ -6,7 +6,7 @@ import { eq } from "drizzle-orm";
 import Groq from "groq-sdk";
 import { validateWorkflowDefinition } from "@/lib/workflow-validation";
 import { createDraftWorkflowVersion } from "@/lib/workflow-versions";
-import { reserveUsage } from "@/lib/entitlements";
+import { assertWorkflowCapacity, reserveUsage } from "@/lib/entitlements";
 import { PlanLimitError } from "@/lib/plan-rules";
 
 function extractJson(value: string) {
@@ -25,6 +25,7 @@ async function POSTHandler(request: NextRequest) {
     if (!String(description ?? "").trim()) return NextResponse.json({ error: "Describe the workflow you want" }, { status: 400 });
     if (!process.env.GROQ_API_KEY) return NextResponse.json({ error: "AI drafting is not set up yet. Ask your administrator to add the AI key." }, { status: 503 });
     const groq = new Groq({ apiKey: process.env.GROQ_API_KEY });
+    await assertWorkflowCapacity(orgId);
     const reservation = await reserveUsage(orgId, "ai_requests");
     const completion = await groq.chat.completions.create({
       model: "llama-3.3-70b-versatile",

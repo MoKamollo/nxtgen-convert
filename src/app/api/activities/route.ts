@@ -3,8 +3,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { db } from "@/db";
 import { activities, companies, contacts, deals, users } from "@/db/schema";
 import { and, desc, eq } from "drizzle-orm";
-import { reserveUsage } from "@/lib/entitlements";
-import { EMAIL_NOT_CONFIGURED, isEmailConfigured, resolveSender, sendEmail } from "@/lib/mailer";
+import { EMAIL_NOT_CONFIGURED, isEmailConfigured, pausedResponse, resolveSender, sendCustomerEmail } from "@/lib/mailer";
 import { PlanLimitError } from "@/lib/plan-rules";
 
 const ACTIVITY_TYPES = new Set(["call", "email", "meeting", "note", "task", "sms", "whatsapp"]);
@@ -161,16 +160,15 @@ async function POSTHandler(request: NextRequest) {
 
       const [author] = await db.select({ name: users.name, email: users.email }).from(users).where(eq(users.id, userId)).limit(1);
       const sender = await resolveSender(orgId, { fromName: author?.name, fromEmail: author?.email });
-      const reservation = await reserveUsage(orgId, "email_sends");
       const recipientName = `${contact.firstName}${contact.lastName ? ` ${contact.lastName}` : ""}`;
-      const result = await sendEmail({
+      const result = await sendCustomerEmail(orgId, {
         from: sender.from,
         ...(sender.replyTo ? { replyTo: sender.replyTo } : {}),
         to: contact.email,
         subject,
         html: `<!DOCTYPE html><html><body style="margin:0;background:#0a0f1e"><div style="font-family:Inter,Arial,sans-serif;max-width:600px;margin:0 auto;padding:40px 24px;color:#e2e8f0"><p style="color:#94a3b8;margin-bottom:16px">Hi ${escapeHtml(recipientName)},</p><div style="color:#cbd5e1;line-height:1.7;white-space:pre-wrap">${escapeHtml(content)}</div></div></body></html>`,
-      }).catch(async (error) => { await reservation.release(); throw error; });
-      deliveryMetadata = { ...deliveryMetadata, provider: "resend", providerMessageId: result.id };
+      });
+      deliveryMetadata = { ...deliveryMetadata, provider: "ses", providerMessageId: result.id };
     }
 
     const suppliedMetadata = body.metadata && typeof body.metadata === "object" && !Array.isArray(body.metadata)

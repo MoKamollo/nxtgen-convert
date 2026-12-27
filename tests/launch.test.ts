@@ -5,49 +5,68 @@ import { signBillingRequest, tierName } from "../src/lib/billing-client.ts";
 import { ImportError, parseContactImport } from "../src/lib/contact-import.ts";
 import { appendToBody, marketingFooter, unsubscribeHeaders } from "../src/lib/marketing-email.ts";
 import {
-  apiFeature, featureError, limitError, matchPlan, needsJourneyOrchestration, normalizeBillingPeriod, pageUnlocked, planForLimit, planLimits, toPublicPlan,
+  apiFeature, featureError, limitError, matchPlan, needsJourneyOrchestration, normalizeBillingPeriod, pageUnlocked, pauseReason, planForLimit, planFromSignIn, planLimits, toPublicPlan,
   type LimitMetric, type PlanRow,
 } from "../src/lib/plan-rules.ts";
 import { chooseSender, formatSender, normalizeDomain, parseSender } from "../src/lib/sender-address.ts";
 
 process.env.IDENTITY_HASHING_SECRET = "identity-secret-longer-than-thirty-two-characters";
 
-/** Reads the seeded catalog from the migration, so the tests follow the real values. */
+/** Reads the seeded catalog from the migrations, so the tests follow the real values. */
 function seededPlans(): PlanRow[] {
-  const sql = readFileSync(new URL("../drizzle/0014_plan_catalog.sql", import.meta.url), "utf8");
-  const row = /\('(\w+)', '(\w+)', (\d+), (\d+|NULL), (\d+|NULL), (true|false), (\d+), (\d+), (\d+), (\d+|NULL), (\d+|NULL),\s*ARRAY\[[^\]]*\],\s*ARRAY\[([^\]]*)\]\)/g;
-  const number = (value: string) => value === "NULL" ? null : Number(value);
-  return [...sql.matchAll(row)].map((match) => ({
-    key: match[1], name: match[2], sortOrder: Number(match[3]), currency: "USD", isActive: true,
-    monthlyPriceCents: number(match[4]), yearlyPriceCents: number(match[5]), contactSales: match[6] === "true",
-    contactLimit: number(match[7]), seatLimit: number(match[8]), aiRequestLimit: number(match[9]),
-    emailSendLimit: number(match[10]), workflowMessageLimit: number(match[11]),
-    features: [...match[12].matchAll(/'(\w+)'/g)].map((feature) => feature[1]),
-  }));
+  const read = (name: string) => readFileSync(new URL(`../drizzle/${name}`, import.meta.url), "utf8");
+  const limits = read("0017_plan_limits_and_bulk_email.sql");
+  const number = (value: string) => value.startsWith("NULL") ? null : Number(value);
+  const quoted = (value: string) => [...value.matchAll(/'(\w+)'/g)].map((match) => match[1]);
+  const base = new Map([...read("0014_plan_catalog.sql").matchAll(/\('(\w+)', '(\w+)', (\d+), (\d+|NULL), (\d+|NULL), (true|false),[^[]*ARRAY\[[^\]]*\],\s*ARRAY\[([^\]]*)\]\)/g),
+    ...limits.matchAll(/\('(free)', '(\w+)', (\d+), (\d+), (\d+), (false),\s*ARRAY\[([^\]]*)\]\)/g)].map((match) => [match[1], match]));
+  const row = /\('(\w+)',\s*(\w+),\s*(\w+),\s*([\w:]+),\s*([\w:]+),\s*(\w+),\s*([\w:]+),\s*([\w:]+),\s*([\w:]+),\s*(true|false),\s*([\w:]+),\s*([\w:]+),\s*'\{(\w*)\}'/g;
+  return [...limits.matchAll(row)].map((match) => {
+    const [key, plan] = [match[1], base.get(match[1])!];
+    return {
+      key, name: plan[2], sortOrder: Number(plan[3]), currency: "USD", isActive: true,
+      monthlyPriceCents: number(plan[4]), yearlyPriceCents: number(plan[5]), contactSales: plan[6] === "true",
+      contactLimit: number(match[2]), emailSendLimit: number(match[3]), dailyEmailLimit: number(match[4]), seatLimit: number(match[5]),
+      aiRequestLimit: number(match[6]), workflowLimit: number(match[7]), pipelineLimit: number(match[8]), clientWorkspaceLimit: number(match[9]),
+      emailBadge: match[10] === "true", bouncePauseBps: number(match[11]), complaintPauseBps: number(match[12]), comingSoon: match[13] ? [match[13]] : [],
+      features: [...new Set([...quoted(plan[7]), ...(key === "free" ? [] : ["sending_domain", "developer_api"])])],
+    };
+  });
 }
 const plans = seededPlans();
 const plan = (key: string) => plans.find((row) => row.key === key)!;
 
 test("the seeded catalog holds the approved prices and limits", () => {
-  assert.deepEqual(plans.map((row) => [row.key, row.monthlyPriceCents, row.yearlyPriceCents, row.contactLimit, row.seatLimit, row.aiRequestLimit]), [
-    ["starter", 4900, 47040, 2500, 1, 100],
-    ["growth", 19900, 191040, 25000, 5, 600],
-    ["agency", 94900, 911040, 200000, 15, 4000],
-    ["enterprise", null, null, 1000000, 50, 15000],
+  assert.deepEqual(plans.map((row) => [row.key, row.monthlyPriceCents, row.yearlyPriceCents, row.contactLimit, row.emailSendLimit, row.dailyEmailLimit, row.seatLimit, row.aiRequestLimit, row.workflowLimit]), [
+    ["free", 0, 0, 2500, 500, 100, 2, 25, 2],
+    ["starter", 4900, 47040, 10000, 40000, null, null, 1000, 20],
+    ["growth", 19900, 191040, 50000, 200000, null, null, 5000, null],
+    ["agency", 94900, 911040, 250000, 1000000, null, null, 20000, null],
+    ["enterprise", null, null, null, null, null, null, null, null],
   ]);
 });
 
 test("public plans show the yearly saving and never an Enterprise figure", () => {
-  assert.deepEqual(plans.slice(0, 3).map((row) => [toPublicPlan(row).yearlyPricePerMonth, toPublicPlan(row).yearlySavingPercent]), [[39.2, 20], [159.2, 20], [759.2, 20]]);
+  assert.deepEqual(plans.slice(1, 4).map((row) => [toPublicPlan(row).yearlyPricePerMonth, toPublicPlan(row).yearlySavingPercent]), [[39.2, 20], [159.2, 20], [759.2, 20]]);
   const enterprise = toPublicPlan(plan("enterprise"));
   assert.equal(enterprise.contactSales, true);
   assert.equal(/\d/.test(JSON.stringify(enterprise)), false);
+  assert.equal(toPublicPlan(plan("free")).monthlyPrice, 0);
 });
 
-for (const [key, next] of [["starter", "Growth"], ["growth", "Agency"], ["agency", "Enterprise"]] as const) {
+test("every pricing card shows the same approved lines", () => {
+  const lines = (key: string) => toPublicPlan(plan(key), "Acme").highlights;
+  assert.deepEqual(lines("free"), ["2,500 contacts", "500 emails a month, up to 100 a day", "2 users", "25 AI requests a month", "2 simple workflows", "1 sales pipeline", 'Small "Sent with Acme" line in emails']);
+  assert.deepEqual(lines("starter"), ["10,000 contacts", "40,000 emails a month", "Unlimited users", "1,000 AI requests a month", "20 simple workflows", "Your own sending domain", "API and webhooks", "No branding in your emails"]);
+  assert.ok(lines("growth").includes("Unlimited workflows"));
+  assert.ok(lines("agency").includes("25 client workspaces (coming soon)"));
+});
+
+const METRICS: LimitMetric[] = ["contacts", "seats", "ai_requests", "email_sends", "daily_emails", "workflows"];
+for (const [key, next] of [["free", "Starter"], ["starter", "Growth"], ["growth", "Agency"], ["agency", "Enterprise"]] as const) {
   test(`${key}: every limit is refused with a 402 that names ${next}`, () => {
     const limits = planLimits(plan(key), null);
-    for (const metric of ["contacts", "seats", "ai_requests", "email_sends", "workflow_messages"] as LimitMetric[]) {
+    for (const metric of METRICS.filter((name) => limits[name] !== null)) {
       const limit = limits[metric]!;
       const error = limitError({ plans, planKey: key, planName: plan(key).name, metric, limit, used: limit, adding: 1 });
       assert.equal(error.status, 402);
@@ -57,11 +76,31 @@ for (const [key, next] of [["starter", "Growth"], ["growth", "Agency"], ["agency
   });
 }
 
+test("sending pauses on high bounces or complaints, only on plans with that rule", () => {
+  const free = plan("free");
+  assert.equal(pauseReason(free, { sent: 100, bounces: 4, complaints: 1 }), null);
+  assert.equal(pauseReason(free, { sent: 100, bounces: 5, complaints: 0 }), "bounces");
+  assert.equal(pauseReason(free, { sent: 500, bounces: 5, complaints: 2 }), "complaints");
+  assert.equal(pauseReason(free, { sent: 500, bounces: 24, complaints: 0 }), null);
+  assert.equal(pauseReason(plan("starter"), { sent: 10, bounces: 10, complaints: 10 }), null);
+});
+
+test("a new account starts on Free, and nobody loses the plan they have", () => {
+  const read = (raw: string, current: string | null, isNew: boolean, status: "mapped" | "pending" | "unknown" = "mapped") =>
+    planFromSignIn({ match: status === "pending" ? { status } : { status, key: raw.toLowerCase() }, raw, unpaidName: "starter", current, isNew, plans });
+  assert.equal(read("Starter", null, true), "free");
+  assert.equal(read("Starter", "free", false), null);
+  assert.equal(read("Starter", "starter", false), "starter");
+  assert.equal(read("Growth", "free", false), "growth");
+  assert.equal(read("mystery", "growth", false, "unknown"), null);
+  assert.equal(read("mystery", null, true, "unknown"), "free");
+  assert.equal(read("old", "growth", false, "pending"), null);
+});
+
 test("a large import names the plan that really fits it, and a contract can change a limit", () => {
   assert.equal(planForLimit(plans, "starter", "contacts", 60_000)?.key, "agency");
-  assert.equal(planForLimit(plans, "enterprise", "contacts", 2_000_000), null);
   assert.equal(planLimits(plan("enterprise"), { contact_limit: 3_000_000 }).contacts, 3_000_000);
-  assert.equal(planLimits(plan("starter"), { contact_limit: -1, seat_limit: "9" }).contacts, 2500);
+  assert.equal(planLimits(plan("starter"), { contact_limit: -1, seat_limit: "9" }).contacts, 10_000);
 });
 
 test("features follow the plan on the server and in the menu", () => {
@@ -69,6 +108,9 @@ test("features follow the plan on the server and in the menu", () => {
   assert.equal(apiFeature("/api/contacts", "POST"), null);
   assert.equal(apiFeature("/api/api-keys/1", "DELETE"), null);
   assert.equal(apiFeature("/api/api-keys", "POST"), "developer_api");
+  assert.equal(apiFeature("/api/integrations/sending-domains", "POST"), "sending_domain");
+  assert.equal(apiFeature("/api/integrations/sending-domains", "GET"), null);
+  assert.equal(featureError(plans, "sending_domain").details.upgradePlan?.key, "starter");
   assert.equal(featureError(plans, "loyalty").details.upgradePlan?.key, "agency");
   assert.equal(pageUnlocked("/loyalty", plan("growth").features), false);
   assert.equal(pageUnlocked("/loyalty/programs", plan("agency").features), true);
@@ -78,10 +120,10 @@ test("features follow the plan on the server and in the menu", () => {
 });
 
 test("plan names map in one place, and unknown names fall to the lowest plan", () => {
-  const aliases = new Map<string, string | null>([["growth", "growth"], ["professional", null]]);
+  const aliases = new Map<string, string | null>([["growth", "growth"], ["legacy", null]]);
   assert.deepEqual(matchPlan(" Growth ", aliases, plans), { status: "mapped", key: "growth" });
-  assert.deepEqual(matchPlan("professional", aliases, plans), { status: "pending" });
-  assert.deepEqual(matchPlan("mystery", aliases, plans), { status: "unknown", key: "starter" });
+  assert.deepEqual(matchPlan("legacy", aliases, plans), { status: "pending" });
+  assert.deepEqual(matchPlan("mystery", aliases, plans), { status: "unknown", key: "free" });
   assert.equal(normalizeBillingPeriod("Annual"), "yearly");
   assert.equal(normalizeBillingPeriod("weekly"), null);
 });

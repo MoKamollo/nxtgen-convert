@@ -194,6 +194,16 @@ function BroadcastsPageInner() {
     void Promise.resolve().then(load);
   }, [load]);
 
+  // Large broadcasts go out in the background, so the numbers follow while the page is open.
+  const sending = items.some((item) => item.status === "sending");
+  useEffect(() => {
+    if (!sending) return;
+    const timer = window.setInterval(() => {
+      apiFetch(apiUrl("/api/broadcasts")).then(async (response) => { if (response.ok) setItems((await response.json()).data ?? []); }).catch(() => undefined);
+    }, 10_000);
+    return () => window.clearInterval(timer);
+  }, [sending]);
+
   useEffect(() => {
     if (!toast) return;
     const timeout = window.setTimeout(() => setToast(""), 3000);
@@ -322,7 +332,9 @@ function BroadcastsPageInner() {
       if (!response.ok) throw new Error(payload.error);
       const successMessage =
         form.scheduleMode === "send_now"
-          ? `Broadcast sent to ${Number(payload.delivery?.sent ?? 0)} recipients`
+          ? Number(payload.delivery?.remaining ?? 0) > 0
+            ? `Sending now: ${Number(payload.delivery.sent)} sent, ${Number(payload.delivery.remaining)} to go`
+            : `Broadcast sent to ${Number(payload.delivery?.sent ?? 0)} recipients`
           : form.scheduleMode === "schedule"
             ? "Broadcast scheduled"
             : "Broadcast saved as draft";
@@ -407,6 +419,7 @@ function BroadcastsPageInner() {
               { value: "all", label: "All" },
               { value: "draft", label: "Drafts" },
               { value: "scheduled", label: "Scheduled" },
+              { value: "sending", label: "Sending" },
               { value: "sent", label: "Sent" },
             ]}
           />

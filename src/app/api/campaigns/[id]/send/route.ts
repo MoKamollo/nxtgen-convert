@@ -2,6 +2,8 @@ import { withApiGuard } from "@/lib/api-guard";
 import { NextRequest, NextResponse } from "next/server";
 import { CampaignSendError, sendCampaign } from "@/lib/campaign-send";
 
+export const maxDuration = 300;
+
 async function POSTHandler(
   request: NextRequest,
   { params }: { params: Promise<{ id: string }> },

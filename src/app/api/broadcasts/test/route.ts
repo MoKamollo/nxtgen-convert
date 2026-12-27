@@ -3,8 +3,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { db } from "@/db";
 import { organizations, users } from "@/db/schema";
 import { withApiGuard } from "@/lib/api-guard";
-import { reserveUsage } from "@/lib/entitlements";
-import { EMAIL_NOT_CONFIGURED, isEmailConfigured, resolveSender, sendEmail } from "@/lib/mailer";
+import { EMAIL_NOT_CONFIGURED, isEmailConfigured, pausedResponse, resolveSender, sendCustomerEmail } from "@/lib/mailer";
 import { escapeHtml } from "@/lib/marketing-email";
 import { PlanLimitError } from "@/lib/plan-rules";
 import { EMAIL_PATTERN } from "@/lib/sender-address";
@@ -25,22 +24,18 @@ async function POSTHandler(request: NextRequest) {
 
   try {
     const sender = await resolveSender(orgId, { fromName: String(body.fromName ?? "").trim() || user.workspace, fromEmail });
-    const reservation = await reserveUsage(orgId, "email_sends");
-    try {
-      await sendEmail({
-        from: sender.from,
-        ...(sender.replyTo ? { replyTo: sender.replyTo } : {}),
-        to: user.email,
-        subject: `[Test] ${String(body.subject ?? "").trim() || "Broadcast"}`.slice(0, 998),
-        html: String(body.content ?? "<p>Test broadcast</p>").replace(/\{\{first_name\}\}/gi, escapeHtml(user.name.split(" ")[0])),
-      });
-    } catch (error) {
-      await reservation.release();
-      throw error;
-    }
+    await sendCustomerEmail(orgId, {
+      from: sender.from,
+      ...(sender.replyTo ? { replyTo: sender.replyTo } : {}),
+      to: user.email,
+      subject: `[Test] ${String(body.subject ?? "").trim() || "Broadcast"}`.slice(0, 998),
+      html: String(body.content ?? "<p>Test broadcast</p>").replace(/\{\{first_name\}\}/gi, escapeHtml(user.name.split(" ")[0])),
+    });
     return NextResponse.json({ ok: true, sentTo: user.email, sender: { from: sender.from, replyTo: sender.replyTo ?? null, mode: sender.mode } });
   } catch (error) {
     if (error instanceof PlanLimitError) throw error;
+    const paused = pausedResponse(error);
+    if (paused) return NextResponse.json(paused, { status: 403 });
     console.error("[broadcasts:test]", error);
     return NextResponse.json({ error: error instanceof Error ? error.message : "Failed to send test email" }, { status: 502 });
   }

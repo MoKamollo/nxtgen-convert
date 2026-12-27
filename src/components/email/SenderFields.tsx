@@ -5,7 +5,7 @@ import { Field, inputClass } from "@/components/modules/ModulePrimitives";
 import { apiFetch, apiUrl } from "@/lib/org";
 import { cn } from "@/lib/utils";
 
-export type SenderOptions = { configured: boolean; hasPostalAddress: boolean; workspaceName: string; platformSender: string | null; verifiedDomains: string[]; addresses: string[] };
+export type SenderOptions = { pausedMessage: string | null; configured: boolean; hasPostalAddress: boolean; workspaceName: string; platformSender: string | null; verifiedDomains: string[]; addresses: string[] };
 
 export function useSenderOptions(): SenderOptions | null {
   const [options, setOptions] = useState<SenderOptions | null>(null);
@@ -21,12 +21,12 @@ export function useSenderOptions(): SenderOptions | null {
 
 /** Says what still blocks sending, with the place to fix it. */
 export function SendingNotice({ options }: { options: SenderOptions | null }) {
-  if (!options || (options.configured && options.hasPostalAddress)) return null;
+  if (!options || (options.configured && options.hasPostalAddress && !options.pausedMessage)) return null;
   return (
     <div className="rounded-xl border border-amber-500/20 bg-amber-500/10 px-4 py-3 text-xs leading-5 text-amber-200">
       {!options.configured
         ? "Email sending is not set up yet, so nothing can be sent. Ask your administrator to connect the email service."
-        : <>Add your postal address before you send. The law asks for it at the bottom of every marketing email. <Link href="/settings?section=organization" className="font-semibold underline">Add address</Link></>}
+        : options.pausedMessage ? options.pausedMessage : <>Add your postal address before you send. The law asks for it at the bottom of every marketing email. <Link href="/settings?section=organization" className="font-semibold underline">Add address</Link></>}
     </div>
   );
 }

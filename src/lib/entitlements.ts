@@ -1,11 +1,12 @@
-import { and, eq, gt, isNull, sql } from "drizzle-orm";
+import { and, eq, gt, isNull, ne, or, sql } from "drizzle-orm";
 import { db } from "@/db";
-import { contacts, organizationInvitations, organizationMemberships, organizations, usageCounters } from "@/db/schema";
+import { contacts, organizationInvitations, organizationMemberships, organizations, usageCounters, workflows } from "@/db/schema";
 import { getPlanCatalog } from "@/lib/plan-catalog";
 import { FEATURE_LABELS, featureError, limitError, planLimits, type LimitMetric, type PlanLimits, type PlanRow } from "@/lib/plan-rules";
 
 export type Entitlements = {
   planKey: string | null;
+  plan: PlanRow | null;
   planName: string;
   contactSales: boolean;
   limits: PlanLimits;
@@ -13,7 +14,7 @@ export type Entitlements = {
   plans: PlanRow[];
 };
 
-const NO_LIMITS: PlanLimits = { contacts: null, seats: null, ai_requests: null, email_sends: null, workflow_messages: null };
+const NO_LIMITS: PlanLimits = { contacts: null, seats: null, ai_requests: null, email_sends: null, daily_emails: null, workflows: null };
 
 export async function getEntitlements(organizationId: string): Promise<Entitlements> {
   const [{ plans }, [organization]] = await Promise.all([
@@ -24,9 +25,10 @@ export async function getEntitlements(organizationId: string): Promise<Entitleme
   if (!organization) throw new Error("Organization not found");
   const allFeatures = Object.keys(FEATURE_LABELS);
   const plan = plans.find((row) => row.key === organization.planKey);
-  if (!plan) return { planKey: null, planName: "Legacy", contactSales: false, limits: NO_LIMITS, features: allFeatures, plans };
+  if (!plan) return { planKey: null, plan: null, planName: "Legacy", contactSales: false, limits: NO_LIMITS, features: allFeatures, plans };
   return {
     planKey: plan.key,
+    plan,
     planName: plan.name,
     contactSales: plan.contactSales,
     limits: planLimits(plan, organization.overrides),
@@ -76,28 +78,42 @@ export async function assertSeatCapacity(organizationId: string, options: { incl
   assertWithin(entitlements, "seats", seats.members + (options.includePending ? seats.pending : 0), 1);
 }
 
-export type MeteredMetric = "email_sends" | "workflow_messages" | "ai_requests";
+/** Archived workflows do not count. */
+export async function countWorkflows(organizationId: string): Promise<number> {
+  const [row] = await db.select({ total: sql<number>`count(*)::int` }).from(workflows)
+    .where(and(eq(workflows.organizationId, organizationId), or(isNull(workflows.status), ne(workflows.status, "archived"))));
+  return Number(row?.total ?? 0);
+}
 
-export function currentPeriod(now = new Date()): string {
-  return now.toISOString().slice(0, 7);
+export async function assertWorkflowCapacity(organizationId: string): Promise<void> {
+  const entitlements = await getEntitlements(organizationId);
+  if (entitlements.limits.workflows === null) return;
+  assertWithin(entitlements, "workflows", await countWorkflows(organizationId), 1);
+}
+
+export type MeteredMetric = "email_sends" | "daily_emails" | "ai_requests";
+
+/** Months and days are counted in UTC. */
+export function currentPeriod(metric: MeteredMetric = "email_sends", now = new Date()): string {
+  return now.toISOString().slice(0, metric === "daily_emails" ? 10 : 7);
 }
 
 export async function getMonthlyUsage(organizationId: string): Promise<Record<MeteredMetric, number>> {
   const rows = await db.select({ metric: usageCounters.metric, used: usageCounters.used }).from(usageCounters)
-    .where(and(eq(usageCounters.organizationId, organizationId), eq(usageCounters.period, currentPeriod())));
+    .where(and(eq(usageCounters.organizationId, organizationId), or(eq(usageCounters.period, currentPeriod()), eq(usageCounters.period, currentPeriod("daily_emails")))));
   const used = new Map(rows.map((row) => [row.metric, row.used]));
-  return { email_sends: used.get("email_sends") ?? 0, workflow_messages: used.get("workflow_messages") ?? 0, ai_requests: used.get("ai_requests") ?? 0 };
+  return { email_sends: used.get("email_sends") ?? 0, daily_emails: used.get("daily_emails") ?? 0, ai_requests: used.get("ai_requests") ?? 0 };
 }
 
 /**
  * Takes allowance before the work starts. The single statement checks and adds
  * at once, so two requests cannot both take the last unit.
  */
-export async function reserveUsage(organizationId: string, metric: MeteredMetric, amount = 1): Promise<{ release: (count?: number) => Promise<void> }> {
-  if (amount <= 0) return { release: async () => {} };
+export async function reserveUsage(organizationId: string, metric: MeteredMetric, amount = 1): Promise<{ period: string; release: (count?: number) => Promise<void> }> {
+  const period = currentPeriod(metric);
+  if (amount <= 0) return { period, release: async () => {} };
   const entitlements = await getEntitlements(organizationId);
   const limit = entitlements.limits[metric];
-  const period = currentPeriod();
   const fits = limit === null || amount <= limit;
   const result = fits ? await db.execute<{ used: number }>(sql`
     INSERT INTO usage_counters (organization_id, period, metric, used)
@@ -110,11 +126,35 @@ export async function reserveUsage(organizationId: string, metric: MeteredMetric
     const used = (await getMonthlyUsage(organizationId))[metric];
     throw limitError({ plans: entitlements.plans, planKey: entitlements.planKey, planName: entitlements.planName, metric, limit: limit!, used, adding: amount });
   }
-  return {
-    release: async (count = amount) => {
-      if (count <= 0) return;
-      await db.update(usageCounters).set({ used: sql`GREATEST(0, ${usageCounters.used} - ${Math.min(count, amount)})`, updatedAt: new Date() })
-        .where(and(eq(usageCounters.organizationId, organizationId), eq(usageCounters.period, period), eq(usageCounters.metric, metric)));
-    },
-  };
+  return { period, release: (count = amount) => releaseUsage(organizationId, metric, period, Math.min(count, amount)) };
+}
+
+async function releaseUsage(organizationId: string, metric: MeteredMetric, period: string, count: number): Promise<void> {
+  if (count <= 0) return;
+  await db.update(usageCounters).set({ used: sql`GREATEST(0, ${usageCounters.used} - ${count})`, updatedAt: new Date() })
+    .where(and(eq(usageCounters.organizationId, organizationId), eq(usageCounters.period, period), eq(usageCounters.metric, metric)));
+}
+
+export type EmailPeriods = { month: string; day: string | null };
+
+/** Takes from the monthly allowance and, on plans that have one, the daily allowance. */
+export async function reserveEmails(organizationId: string, count: number): Promise<{ periods: EmailPeriods; release: (amount?: number) => Promise<void> }> {
+  const { limits } = await getEntitlements(organizationId);
+  const monthly = await reserveUsage(organizationId, "email_sends", count);
+  let day: string | null = null;
+  if (limits.daily_emails !== null) {
+    try {
+      day = (await reserveUsage(organizationId, "daily_emails", count)).period;
+    } catch (error) {
+      await monthly.release();
+      throw error;
+    }
+  }
+  const periods = { month: monthly.period, day };
+  return { periods, release: (amount = count) => releaseEmails(organizationId, periods, Math.min(amount, count)) };
+}
+
+export async function releaseEmails(organizationId: string, periods: EmailPeriods, count: number): Promise<void> {
+  await releaseUsage(organizationId, "email_sends", periods.month, count);
+  if (periods.day) await releaseUsage(organizationId, "daily_emails", periods.day, count);
 }

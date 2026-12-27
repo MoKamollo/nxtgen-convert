@@ -16,6 +16,13 @@ export function marketingFooter(input: { senderName: string; postalAddress: stri
   return `<div style="font-family:Arial,sans-serif;font-size:12px;line-height:1.6;color:#64748b;text-align:center;margin:32px auto 0;padding:16px;max-width:600px;border-top:1px solid #cbd5e1"><p style="margin:0">${escapeHtml(input.senderName)}, ${address}</p><p style="margin:6px 0 0"><a href="${escapeHtml(input.unsubscribeUrl)}" style="color:#64748b;text-decoration:underline">Unsubscribe</a></p></div>`;
 }
 
+/** The small line plans with a badge carry in every email. */
+export function sentWithBadge(brandName: string, url: string): string {
+  const name = escapeHtml(brandName);
+  const link = /^https?:\/\//.test(url) ? `<a href="${escapeHtml(url)}" style="color:#94a3b8;text-decoration:underline">${name}</a>` : name;
+  return `<p style="font-family:Arial,sans-serif;font-size:11px;line-height:1.6;color:#94a3b8;text-align:center;margin:8px auto 0;padding:0 16px 16px">Sent with ${link}</p>`;
+}
+
 export function appendToBody(html: string, block: string): string {
   const index = html.toLowerCase().lastIndexOf("</body>");
   return index === -1 ? html + block : html.slice(0, index) + block + html.slice(index);

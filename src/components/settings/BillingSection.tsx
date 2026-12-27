@@ -18,6 +18,7 @@ type Billing = {
   portalUrl: string | null;
   contactUrl: string | null;
   supportEmail: string | null;
+  refund: { days: number | null; url: string } | null;
 };
 
 const open = (url: string) => window.open(url, "_blank", "noopener,noreferrer");
@@ -33,13 +34,14 @@ function Usage({ row, contactSales }: { row: Billing["usage"][number]; contactSa
       <p className="mt-0.5 text-sm font-bold text-surface-100">{number(row.used)}{row.limit !== null && <span className="font-normal text-surface-400"> of {number(row.limit)}</span>}</p>
       {row.limit !== null
         ? <div className="mt-2 h-1.5 rounded-full bg-surface-800"><div className={cn("h-full rounded-full", full ? "bg-red-500" : share >= 80 ? "bg-amber-500" : "bg-brand-500")} style={{ width: `${share}%` }} /></div>
-        : <p className="text-[11px] text-surface-500">{contactSales ? "Set by your contract" : "No limit set"}</p>}
+        : <p className="text-[11px] text-surface-500">{contactSales ? "Set by your contract" : "Unlimited"}</p>}
     </div>
   );
 }
 
 function PlanCard({ plan, period, contactUrl }: { plan: BillingPlan; period: BillingPeriod; contactUrl: string | null }) {
   const price = period === "yearly" ? plan.yearlyPricePerMonth : plan.monthlyPrice;
+  const free = plan.monthlyPrice === 0;
   const target = plan.contactSales ? contactUrl : plan.selectUrl?.[period] ?? contactUrl;
   return (
     <div className={cn("flex flex-col rounded-xl border p-4", plan.current ? "border-brand-500 bg-brand-500/5" : "border-surface-800 bg-surface-950")}>
@@ -48,13 +50,13 @@ function PlanCard({ plan, period, contactUrl }: { plan: BillingPlan; period: Bil
         ? <><p className="mt-2 text-xl font-bold text-surface-50">Contact Sales</p><p className="mt-1 text-xs text-surface-400">Custom limits</p></>
         : <>
             <p className="mt-2 text-xl font-bold text-surface-50">{money(price, plan.currency)}<span className="text-xs font-normal text-surface-400"> a month</span></p>
-            <p className="mt-1 text-xs text-surface-400">{period === "yearly" && plan.yearlyPrice !== null ? `${money(plan.yearlyPrice, plan.currency)} billed yearly` : "Billed monthly"}</p>
-            <p className="mt-3 text-xs text-surface-300">{plan.contactLimit !== null && `${number(plan.contactLimit)} contacts`}</p>
-            <p className="text-xs text-surface-300">{plan.seatLimit !== null && `${number(plan.seatLimit)} ${plan.seatLimit === 1 ? "seat" : "seats"}`}</p>
+            <p className="mt-1 text-xs text-surface-400">{free ? "Free, no card needed" : period === "yearly" && plan.yearlyPrice !== null ? `${money(plan.yearlyPrice, plan.currency)} billed yearly` : "Billed monthly"}</p>
+            <ul className="mt-3 space-y-1.5">{plan.highlights.map((line) => <li key={line} className="flex gap-1.5 text-xs leading-4 text-surface-300"><Check size={12} className="mt-0.5 shrink-0 text-brand-400" />{line}</li>)}</ul>
           </>}
       <div className="mt-auto pt-4">
         {plan.current
           ? <p className="flex h-9 items-center justify-center gap-1.5 text-xs text-surface-400"><Check size={13} />Your plan</p>
+          : free ? <p className="flex min-h-9 items-center justify-center text-center text-xs text-surface-400">To move to {plan.name}, cancel your paid plan</p>
           : <Button fullWidth variant={plan.contactSales ? "outline" : "primary"} disabled={!target} onClick={() => target && open(target)}>{plan.contactSales || !plan.selectUrl?.[period] ? "Contact us" : "Select plan"}</Button>}
       </div>
     </div>
@@ -109,7 +111,7 @@ export function BillingSection() {
           </p>
           {billing.portalUrl && <Button className="mt-3" variant="outline" onClick={() => open(billing.portalUrl!)}>Open billing portal</Button>}
         </div>
-        <Modal open={showPlans} onClose={() => setShowPlans(false)} title="Change plan" width="max-w-4xl">
+        <Modal open={showPlans} onClose={() => setShowPlans(false)} title="Change plan" width="max-w-6xl">
           <div className="space-y-4 p-5">
             <div role="group" aria-label="Billing period" className="inline-flex rounded-lg border border-surface-700 p-1">
               {(["monthly", "yearly"] as const).map((value) => {
@@ -117,7 +119,8 @@ export function BillingSection() {
                 return <button key={value} aria-pressed={period === value} onClick={() => setPeriod(value)} className={cn("rounded-md px-3 py-1.5 text-xs font-medium", period === value ? "bg-brand-500 text-white" : "text-surface-400")}>{value === "monthly" ? "Monthly" : saving ? `Yearly, save ${saving}%` : "Yearly"}</button>;
               })}
             </div>
-            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">{billing.plans.map((plan) => <PlanCard key={plan.key} plan={plan} period={period} contactUrl={billing.contactUrl} />)}</div>
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-5">{billing.plans.map((plan) => <PlanCard key={plan.key} plan={plan} period={period} contactUrl={billing.contactUrl} />)}</div>
+            {billing.refund && <p className="text-xs text-surface-400">{billing.refund.days ? `${billing.refund.days} day refund window. ` : ""}<a className="text-brand-400 hover:text-brand-300" href={billing.refund.url} target="_blank" rel="noopener noreferrer">Refund and Cancellation Policy</a></p>}
           </div>
         </Modal>
       </>}

@@ -8,7 +8,9 @@ import { getAppConfig } from "@/lib/app-config";
 import { publishQStashMessage } from "@/lib/qstash";
 import { and, desc, eq, inArray } from "drizzle-orm";
 
-const ALLOWED_STATUSES = ["draft", "scheduled", "sent"] as const;
+export const maxDuration = 300;
+
+const ALLOWED_STATUSES = ["draft", "scheduled", "sending", "sent"] as const;
 
 type UploadedRecipient = {
   email?: unknown;
@@ -157,7 +159,7 @@ async function POSTHandler(request: NextRequest) {
       } catch (error) {
         // Blocked before anything went out. The form is still open, so do not leave a copy behind.
         if (error instanceof CampaignSendError) {
-          await db.delete(campaigns).where(and(eq(campaigns.id, created.id), eq(campaigns.organizationId, orgId)))
+          await db.delete(campaigns).where(and(eq(campaigns.id, created.id), eq(campaigns.organizationId, orgId), eq(campaigns.status, "draft")))
             .catch((cleanupError) => console.error("[broadcasts:cleanup]", cleanupError));
         }
         throw error;
