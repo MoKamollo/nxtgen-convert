@@ -3,7 +3,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { db } from "@/db";
 import { workflows } from "@/db/schema";
 import { eq } from "drizzle-orm";
-import Groq from "groq-sdk";
+import { AI_NOT_SET_UP, aiConnection, completeChat } from "@/lib/ai";
 import { validateWorkflowDefinition } from "@/lib/workflow-validation";
 import { createDraftWorkflowVersion } from "@/lib/workflow-versions";
 import { assertWorkflowCapacity, reserveUsage } from "@/lib/entitlements";
@@ -23,19 +23,24 @@ async function POSTHandler(request: NextRequest) {
   try {
     const { description } = await request.json();
     if (!String(description ?? "").trim()) return NextResponse.json({ error: "Describe the workflow you want" }, { status: 400 });
-    if (!process.env.GROQ_API_KEY) return NextResponse.json({ error: "AI drafting is not set up yet. Ask your administrator to add the AI key." }, { status: 503 });
-    const groq = new Groq({ apiKey: process.env.GROQ_API_KEY });
+    const ai = aiConnection(orgId);
+    if (!ai) return NextResponse.json({ error: AI_NOT_SET_UP }, { status: 503 });
     await assertWorkflowCapacity(orgId);
     const reservation = await reserveUsage(orgId, "ai_requests");
-    const completion = await groq.chat.completions.create({
-      model: "llama-3.3-70b-versatile",
-      temperature: 0.2,
+    const answer = await completeChat(ai, {
+      json: true,
+      maxTokens: 8_192,
       messages: [
         { role: "system", content: "Return only valid JSON with this exact shape: {\"name\":string,\"description\":string,\"trigger\":{\"event\":string},\"steps\":[{\"type\":string,\"action\":string,\"config\":object}]}. Use only these implemented triggers: contact.created, deal.stage_changed, manual. Use only these implemented step types: send_email, wait, create_activity, update_contact. Each step must have {type,config}." },
         { role: "user", content: String(description) },
       ],
-    }).catch(async (error) => { await reservation.release(); throw error; });
-    const generated = extractJson(completion.choices[0]?.message?.content ?? "");
+    }).catch(async (error) => {
+      await reservation.release();
+      console.error("[ai-generate]", error instanceof Error ? error.message : error);
+      return null;
+    });
+    if (answer === null) return NextResponse.json({ error: "The AI could not answer. Please try again." }, { status: 502 });
+    const generated = extractJson(answer);
     if (!generated.name || !generated.trigger || !Array.isArray(generated.steps)) throw new Error("Invalid workflow structure");
     const definition = validateWorkflowDefinition({ trigger: generated.trigger, steps: generated.steps });
     const [created] = await db.insert(workflows).values({ organizationId: orgId, name: String(generated.name).slice(0, 120), description: String(generated.description ?? description).slice(0, 2000), status: "draft", trigger: definition.trigger, steps: definition.steps, createdById: userId || null }).returning();
