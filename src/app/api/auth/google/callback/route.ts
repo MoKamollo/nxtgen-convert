@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { spaceUrl } from "@/lib/app-config";
+import { getAppConfig, spaceUrl } from "@/lib/app-config";
 import { googleRedirectUri } from "@/lib/google-oauth";
 import { hasTermsAcceptance, readPlanChoice, recordTermsAcceptance } from "@/lib/terms-acceptance";
 import { provisionAuthenticatedSession } from "@/lib/auth-provisioning";
@@ -46,10 +46,11 @@ export async function GET(request: NextRequest) {
     const googleUser = await userRes.json();
     if (!googleUser.email_verified) return clearState(NextResponse.redirect(new URL("/login?error=email_not_verified", request.url)));
 
+    const { spaceProductKey } = await getAppConfig();
     const spaceRes = await fetch(await spaceUrl("googleOauth"), {
       method: "POST",
       headers: { "Content-Type": "application/json", "X-Space-API-Secret": process.env.SPACE_API_SECRET },
-      body: JSON.stringify({ google_id: googleUser.sub, email: googleUser.email, name: googleUser.name ?? googleUser.email }),
+      body: JSON.stringify({ google_id: googleUser.sub, email: googleUser.email, name: googleUser.name ?? googleUser.email, product: spaceProductKey }),
       signal: AbortSignal.timeout(15_000),
     });
     if (!spaceRes.ok) throw new Error("space_auth_failed");

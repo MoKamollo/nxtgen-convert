@@ -46,6 +46,8 @@ export async function POST(request: NextRequest) {
       if (spaceRes.status === 403 && spaceData.code === "email_not_verified") {
         return NextResponse.json({ error: "Verify your email first. Open the link we sent you, or ask for a new one.", code: "email_not_verified", requestId: id }, { status: 403 });
       }
+      if (spaceRes.status === 429) return NextResponse.json({ error: "Too many login attempts. Wait a few minutes and try again.", requestId: id }, { status: 429 });
+      if (spaceRes.status >= 500) return NextResponse.json({ error: "Authentication service unavailable", requestId: id }, { status: 503 });
       return NextResponse.json({ error: "Invalid credentials", requestId: id }, { status: 401 });
     }
 

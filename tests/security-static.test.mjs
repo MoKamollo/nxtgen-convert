@@ -471,3 +471,11 @@ test("app code names no deployment address and no retired logo", () => {
     assert.equal(/nxtgen-stack|nxtgen-logo\.png|nxg-logo-dark/.test(source), false, file);
   }
 });
+
+test("every account request names this product, and the AI page names no provider", () => {
+  const read = (path) => readFileSync(new URL(`../src/app/${path}`, import.meta.url), "utf8");
+  for (const route of ["register", "google/callback", "forgot-password", "resend-verification"]) {
+    assert.match(read(`api/auth/${route}/route.ts`), /product: (config\.)?spaceProductKey/, route);
+  }
+  assert.doesNotMatch(read("ai/assistant/page.tsx"), /groq|openai/i);
+});

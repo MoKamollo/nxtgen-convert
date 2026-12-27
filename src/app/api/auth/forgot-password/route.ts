@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { spaceUrl } from "@/lib/app-config";
+import { getAppConfig, spaceUrl } from "@/lib/app-config";
 import { checkRateLimit } from "@/lib/rate-limit";
 import { clientIp, isSameOriginMutation, isValidCsrfToken } from "@/lib/request-security";
 
@@ -15,10 +15,11 @@ export async function POST(request: NextRequest) {
     if (!/^\S+@\S+\.\S+$/.test(email)) {
       return NextResponse.json({ error: "Enter a valid email address" }, { status: 400 });
     }
+    const { spaceProductKey } = await getAppConfig();
     const response = await fetch(await spaceUrl("forgotPassword"), {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ email }),
+      body: JSON.stringify({ email, product: spaceProductKey }),
       signal: AbortSignal.timeout(15_000),
       cache: "no-store",
     });
