@@ -6,6 +6,9 @@ import { and, eq, isNull, sql } from "drizzle-orm";
 import { checkRateLimit } from "@/lib/rate-limit";
 import { clientIp, hashSensitive } from "@/lib/request-security";
 import { triggerAutomation } from "@/lib/automation";
+import { assertContactCapacity } from "@/lib/entitlements";
+import { recordOperationalEvent } from "@/lib/operations";
+import { PlanLimitError } from "@/lib/plan-rules";
 import { enqueueWebhookEvent } from "@/lib/webhooks";
 import { findIdentityOwner, normalizeIdentity, syncContactIdentity } from "@/lib/identity-resolution";
 import { recordCustomerTimelineEvent } from "@/lib/customer-timeline";
@@ -117,6 +120,17 @@ export async function POST(
       if (!existing) return json({ error: "Unable to resolve contact" }, 409);
       contact = existing;
     } else {
+      try {
+        await assertContactCapacity(form.organizationId);
+      } catch (error) {
+        if (!(error instanceof PlanLimitError)) throw error;
+        // The visitor sees a neutral message. The workspace sees why.
+        await recordOperationalEvent({
+          organizationId: form.organizationId, severity: "warning", component: "forms", event: "contact_limit_reached",
+          message: error.message, metadata: { formId: form.id },
+        });
+        return json({ error: "This form is not accepting new entries right now. Please contact the site owner." }, 402);
+      }
       [contact] = await db.insert(contacts).values({
         organizationId: form.organizationId,
         firstName: firstName.slice(0, 100),

@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readdirSync, readFileSync } from "node:fs";
 import { readFile, readdir } from "node:fs/promises";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -448,4 +449,15 @@ test("Stage 2 release readiness never invents external validation", async () => 
   assert.match(route, /Status is derived only from recorded validation evidence/);
   assert.match(page, /Record only completed validation/);
   assert.doesNotMatch(page, /automatically verified|live validated|production ready by default/i);
+});
+
+test("app code names no deployment address and no retired logo", () => {
+  const files = readdirSync(new URL("../src/", import.meta.url), { recursive: true, withFileTypes: true })
+    .filter((entry) => entry.isFile() && /\.(tsx?|css)$/.test(entry.name))
+    .map((entry) => join(entry.parentPath, entry.name));
+  assert.ok(files.length > 100);
+  for (const file of files) {
+    const source = readFileSync(file, "utf8");
+    assert.equal(/nxtgen-stack|nxtgen-logo\.png|nxg-logo-dark/.test(source), false, file);
+  }
 });

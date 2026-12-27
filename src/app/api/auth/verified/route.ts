@@ -1,10 +1,9 @@
 import { NextRequest, NextResponse } from "next/server";
 import { provisionAuthenticatedSession } from "@/lib/auth-provisioning";
+import { spaceUrl } from "@/lib/app-config";
 import { recordAudit } from "@/lib/audit";
 import { clientIp, hashSensitive, requestId } from "@/lib/request-security";
 import { cookieHeader, signSession } from "@/lib/session";
-
-const SPACE_VERIFY_TOKEN_URL = process.env.SPACE_VERIFY_TOKEN_URL ?? "https://space.nxtgen-stack.com/api/auth/verify-auto-token.php";
 
 export async function GET(request: NextRequest) {
   const id = requestId(request);
@@ -16,7 +15,7 @@ export async function GET(request: NextRequest) {
   if (!autoToken || autoToken.length > 4096) return NextResponse.redirect(fallback);
 
   try {
-    const spaceRes = await fetch(SPACE_VERIFY_TOKEN_URL, {
+    const spaceRes = await fetch(await spaceUrl("verifyToken"), {
       method: "POST",
       headers: { "Content-Type": "application/json", "X-Request-ID": id },
       body: JSON.stringify({ auto_token: autoToken }),

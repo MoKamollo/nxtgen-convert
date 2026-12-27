@@ -1,14 +1,13 @@
 import { NextRequest, NextResponse } from "next/server";
 import { provisionAuthenticatedSession } from "@/lib/auth-provisioning";
+import { spaceUrl } from "@/lib/app-config";
 import { recordAudit } from "@/lib/audit";
 import { checkRateLimit } from "@/lib/rate-limit";
 import { clientIp, hashSensitive, requestId, isSameOriginMutation, isValidCsrfToken } from "@/lib/request-security";
 import { cookieHeader, signSession } from "@/lib/session";
 
-const SPACE_LOGIN_URL = process.env.SPACE_LOGIN_URL ?? "https://space.nxtgen-stack.com/api/auth/login.php";
-
 function safeInternalRedirect(value: string | null): string {
-  return value && value.startsWith("/") && !value.startsWith("//") ? value : "/dashboard";
+  return value && /^\/(?![\/\\])/.test(value) ? value : "/dashboard";
 }
 
 export async function POST(request: NextRequest) {
@@ -35,7 +34,7 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ error: "Email and password required", requestId: id }, { status: 400 });
     }
 
-    const spaceRes = await fetch(SPACE_LOGIN_URL, {
+    const spaceRes = await fetch(await spaceUrl("login"), {
       method: "POST",
       headers: { "Content-Type": "application/json", "X-Request-ID": id },
       body: JSON.stringify({ email, password }),
@@ -44,6 +43,9 @@ export async function POST(request: NextRequest) {
     const spaceData = await spaceRes.json().catch(() => ({}));
     if (!spaceRes.ok || !spaceData.user) {
       await recordAudit({ action: "auth.login", result: "denied", requestId: id, ipHash: hashSensitive(ip), userAgentHash: hashSensitive(userAgent), metadata: { emailHash: hashSensitive(email), upstreamStatus: spaceRes.status } });
+      if (spaceRes.status === 403 && spaceData.code === "email_not_verified") {
+        return NextResponse.json({ error: "Verify your email first. Open the link we sent you, or ask for a new one.", code: "email_not_verified", requestId: id }, { status: 403 });
+      }
       return NextResponse.json({ error: "Invalid credentials", requestId: id }, { status: 401 });
     }
 

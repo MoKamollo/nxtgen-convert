@@ -4,6 +4,7 @@ import { db } from "@/db";
 import { contactLifecycleHistory, contacts, contactStatusEnum } from "@/db/schema";
 import { withApiKeyGuard } from "@/lib/api-guard";
 import { triggerAutomation } from "@/lib/automation";
+import { assertContactCapacity } from "@/lib/entitlements";
 import { enqueueWebhookEvent } from "@/lib/webhooks";
 import { findIdentityOwner, normalizeIdentity, syncContactIdentity } from "@/lib/identity-resolution";
 import { recordCustomerTimelineEvent } from "@/lib/customer-timeline";
@@ -51,6 +52,7 @@ async function POSTHandler(request: NextRequest) {
     const contactId = owner.contactId ?? direct?.id;
     if (contactId) return NextResponse.json({ error: "A contact with this email already exists", contactId }, { status: 409 });
   }
+  await assertContactCapacity(organizationId);
   const [created] = await db.insert(contacts).values({
     organizationId,
     firstName,

@@ -1,24 +1,27 @@
 import { withApiGuard } from "@/lib/api-guard";
 import { NextRequest, NextResponse } from "next/server";
 import { db } from "@/db";
-import { campaigns } from "@/db/schema";
-import { CampaignSendError, sendCampaign } from "@/lib/campaign-send";
+import { campaigns, organizations } from "@/db/schema";
+import { CampaignSendError, requireMarketingSetup, sendCampaign } from "@/lib/campaign-send";
+import { EMAIL_PATTERN } from "@/lib/sender-address";
+import { getAppConfig } from "@/lib/app-config";
 import { publishQStashMessage } from "@/lib/qstash";
 import { and, desc, eq, inArray } from "drizzle-orm";
 
 const ALLOWED_STATUSES = ["draft", "scheduled", "sent"] as const;
-const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 type UploadedRecipient = {
   email?: unknown;
   firstName?: unknown;
   lastName?: unknown;
+  consentStatus?: unknown;
 };
 
-function normalizeUploadedRecipients(value: unknown) {
+/** A recipient is only kept as sendable when the row or the uploader states consent. */
+function normalizeUploadedRecipients(value: unknown, consentConfirmed: boolean) {
   if (!Array.isArray(value)) return [];
   const seen = new Set<string>();
-  const recipients: Array<{ email: string; firstName: string; lastName: string }> = [];
+  const recipients: Array<{ email: string; firstName: string; lastName: string; consentStatus: "granted" | "unknown" }> = [];
   for (const row of value as UploadedRecipient[]) {
     const email = String(row.email ?? "").trim().toLowerCase();
     if (!EMAIL_PATTERN.test(email) || seen.has(email)) continue;
@@ -27,6 +30,7 @@ function normalizeUploadedRecipients(value: unknown) {
       email,
       firstName: String(row.firstName ?? "Subscriber").trim() || "Subscriber",
       lastName: String(row.lastName ?? "").trim(),
+      consentStatus: consentConfirmed || row.consentStatus === "granted" ? "granted" : "unknown",
     });
   }
   return recipients.slice(0, 10_000);
@@ -62,6 +66,11 @@ async function GETHandler(request: NextRequest) {
   }
 }
 
+async function workspaceName(orgId: string): Promise<string> {
+  const [row] = await db.select({ name: organizations.name }).from(organizations).where(eq(organizations.id, orgId)).limit(1);
+  return row?.name ?? "";
+}
+
 async function POSTHandler(request: NextRequest) {
   const orgId = request.headers.get("x-tenant-id");
   const userId = request.headers.get("x-user-id");
@@ -71,24 +80,24 @@ async function POSTHandler(request: NextRequest) {
     const body = await request.json();
     const subject = String(body.subject ?? "").trim();
     const fromEmail = String(body.fromEmail ?? "").trim().toLowerCase();
-    const fromName = String(body.fromName ?? "").trim();
+    const fromName = String(body.fromName ?? "").trim() || (await workspaceName(orgId));
     const content = String(body.content ?? "").trim();
     const delivery = String(body.scheduleMode ?? "draft");
 
-    if (!subject || !fromName || !fromEmail || !content) {
+    if (!subject || !content) {
       return NextResponse.json(
-        { error: "From name, from email, subject, and content are required" },
+        { error: "Subject and content are required" },
         { status: 400 },
       );
     }
-    if (!EMAIL_PATTERN.test(fromEmail)) {
+    if (fromEmail && !EMAIL_PATTERN.test(fromEmail)) {
       return NextResponse.json({ error: "Enter a valid from email" }, { status: 400 });
     }
     if (!new Set(["draft", "send_now", "schedule"]).has(delivery)) {
       return NextResponse.json({ error: "Invalid delivery option" }, { status: 400 });
     }
 
-    const uploadedRecipients = normalizeUploadedRecipients(body.uploadedRecipients);
+    const uploadedRecipients = normalizeUploadedRecipients(body.uploadedRecipients, body.uploadConsentConfirmed === true);
     const audienceFilters =
       body.audienceFilters && typeof body.audienceFilters === "object"
         ? { ...(body.audienceFilters as Record<string, unknown>) }
@@ -97,6 +106,12 @@ async function POSTHandler(request: NextRequest) {
       if (uploadedRecipients.length === 0) {
         return NextResponse.json(
           { error: "Upload a CSV containing at least one valid email address" },
+          { status: 400 },
+        );
+      }
+      if (!uploadedRecipients.some((recipient) => recipient.consentStatus === "granted")) {
+        return NextResponse.json(
+          { error: "Confirm that the people on this list agreed to receive your emails, or add a consent column" },
           { status: 400 },
         );
       }
@@ -114,6 +129,8 @@ async function POSTHandler(request: NextRequest) {
       }
     }
 
+    if (delivery !== "draft") await requireMarketingSetup(orgId);
+
     const [created] = await db
       .insert(campaigns)
       .values({
@@ -124,7 +141,7 @@ async function POSTHandler(request: NextRequest) {
         subject,
         preheader: body.preheader ? String(body.preheader).trim() : null,
         fromName,
-        fromEmail,
+        fromEmail: fromEmail || null,
         content,
         audienceFilters,
         scheduledAt,
@@ -134,7 +151,17 @@ async function POSTHandler(request: NextRequest) {
       .returning();
 
     if (delivery === "send_now") {
-      const deliveryResult = await sendCampaign(orgId, created.id);
+      let deliveryResult: Awaited<ReturnType<typeof sendCampaign>>;
+      try {
+        deliveryResult = await sendCampaign(orgId, created.id);
+      } catch (error) {
+        // Blocked before anything went out. The form is still open, so do not leave a copy behind.
+        if (error instanceof CampaignSendError) {
+          await db.delete(campaigns).where(and(eq(campaigns.id, created.id), eq(campaigns.organizationId, orgId)))
+            .catch((cleanupError) => console.error("[broadcasts:cleanup]", cleanupError));
+        }
+        throw error;
+      }
       const [sentCampaign] = await db
         .select()
         .from(campaigns)
@@ -147,14 +174,14 @@ async function POSTHandler(request: NextRequest) {
     }
 
     if (delivery === "schedule" && scheduledAt) {
-      const appUrl = process.env.NEXT_PUBLIC_APP_URL;
+      const { appUrl } = await getAppConfig();
       if (!appUrl) {
         await db
           .update(campaigns)
           .set({ status: "draft", scheduledAt: null, updatedAt: new Date() })
           .where(and(eq(campaigns.id, created.id), eq(campaigns.organizationId, orgId)));
         return NextResponse.json(
-          { error: "NEXT_PUBLIC_APP_URL is required for scheduled delivery" },
+          { error: "The public app address is required for scheduled delivery" },
           { status: 503 },
         );
       }
@@ -195,7 +222,7 @@ async function POSTHandler(request: NextRequest) {
     console.error("[broadcasts:post]", error);
     const status = error instanceof CampaignSendError ? error.status : 500;
     return NextResponse.json(
-      { error: error instanceof Error ? error.message : "Failed to create broadcast" },
+      { error: error instanceof Error ? error.message : "Failed to create broadcast", ...(error instanceof CampaignSendError ? error.details : {}) },
       { status },
     );
   }

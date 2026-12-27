@@ -1,7 +1,13 @@
 import { randomUUID } from "crypto";
 import { and, desc, eq, inArray, lt, lte, or, sql } from "drizzle-orm";
 import { db, withTenantDatabase } from "@/db";
+import { getAppConfig } from "@/lib/app-config";
+import { recipientTrackingId } from "@/lib/email-tracking";
+import { reserveUsage } from "@/lib/entitlements";
+import { EMAIL_NOT_CONFIGURED, isEmailConfigured, resolveSender, sendEmail } from "@/lib/mailer";
+import { appendToBody, escapeHtml, marketingFooter, POSTAL_ADDRESS_REQUIRED, unsubscribeHeaders } from "@/lib/marketing-email";
 import { publishQStashMessage } from "@/lib/qstash";
+import { contactUnsubscribeUrl } from "@/lib/unsubscribe";
 import { validateWorkflowDefinition, type WorkflowCondition, type WorkflowExperimentVariant, type ValidatedWorkflowStep } from "@/lib/workflow-validation";
 import { chooseExperimentVariant, evaluateWorkflowCondition, type JourneyContext } from "@/lib/journey-runtime";
 import {
@@ -10,6 +16,7 @@ import {
   contactConsents,
   contacts,
   deals,
+  emailSuppressions,
   workflowActiveVersions,
   workflowEnrollments,
   workflowExperimentAssignments,
@@ -28,10 +35,6 @@ const SUPPORTED_EVENTS = new Set(["contact.created", "deal.stage_changed", "manu
 const LOCK_STALE_MS = 5 * 60_000;
 const RETRY_DELAYS_MS = [60_000, 5 * 60_000, 30 * 60_000, 2 * 60 * 60_000, 12 * 60 * 60_000];
 
-function escapeHtml(value: unknown): string {
-  return String(value ?? "").replace(/[&<>'"]/g, (character) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", "'": "&#39;", '"': "&quot;" }[character]!));
-}
-
 async function recordStep(orgId: string, workflowId: string, contactId: string | undefined, event: string, status: string, metadata: Record<string, unknown>) {
   await db.insert(automationLogs).values({ organizationId: orgId, workflowId, contactId: contactId ?? null, event, status, metadata });
 }
@@ -48,8 +51,14 @@ async function validateTargets(orgId: string, options: TriggerOptions): Promise<
   }
 }
 
-async function canEmail(orgId: string, contactId: string, purpose: string): Promise<boolean> {
+async function canEmail(orgId: string, contactId: string, email: string, purpose: string): Promise<boolean> {
   if (purpose === "transactional") return true;
+  const [suppressed] = await db.select({ id: emailSuppressions.id }).from(emailSuppressions).where(and(
+    eq(emailSuppressions.organizationId, orgId),
+    eq(emailSuppressions.channel, "email"),
+    eq(emailSuppressions.recipientHash, recipientTrackingId(email)),
+  )).limit(1);
+  if (suppressed) return false;
   const [consent] = await db.select({ status: contactConsents.status, expiresAt: contactConsents.expiresAt }).from(contactConsents).where(and(
     eq(contactConsents.organizationId, orgId),
     eq(contactConsents.contactId, contactId),
@@ -62,7 +71,7 @@ async function canEmail(orgId: string, contactId: string, purpose: string): Prom
 
 async function scheduleEnrollmentResume(enrollmentId: string, organizationId: string, resumeAt: Date): Promise<boolean> {
   if (!process.env.QSTASH_TOKEN || !process.env.QSTASH_CURRENT_SIGNING_KEY || !process.env.QSTASH_NEXT_SIGNING_KEY) return false;
-  const appUrl = process.env.NEXT_PUBLIC_APP_URL;
+  const { appUrl } = await getAppConfig();
   if (!appUrl) return false;
   await publishQStashMessage({
     destination: `${appUrl.replace(/\/$/, "")}/api/automation/resume/${enrollmentId}`,
@@ -102,27 +111,31 @@ async function executeStep(
     )).limit(1);
     if (!contact?.email) throw new Error("Contact email was not found in this tenant");
     const purpose = String(step.config.purpose ?? "marketing");
-    if (!(await canEmail(orgId, contactId, purpose))) throw new Error(`Email consent is not granted for purpose: ${purpose}`);
-    if (!process.env.RESEND_API_KEY || !process.env.EMAIL_FROM) throw new Error("Email provider is not configured");
+    if (!(await canEmail(orgId, contactId, contact.email, purpose))) throw new Error(`Email consent is not granted for purpose: ${purpose}`);
+    if (!isEmailConfigured()) throw new Error(EMAIL_NOT_CONFIGURED);
     const subject = String(step.config.subject ?? workflowName).slice(0, 998);
-    const response = await fetch("https://api.resend.com/emails", {
-      method: "POST",
-      headers: {
-        Authorization: `Bearer ${process.env.RESEND_API_KEY}`,
-        "Content-Type": "application/json",
-        "Idempotency-Key": idempotencyKey,
-      },
-      body: JSON.stringify({
-        from: process.env.EMAIL_FROM,
-        to: [contact.email],
-        subject,
-        html: `<!doctype html><html><body><h2>${escapeHtml(subject)}</h2><p>Hi ${escapeHtml(contact.firstName)},</p><div>${escapeHtml(step.config.body).replace(/\n/g, "<br>")}</div></body></html>`,
-      }),
-      signal: AbortSignal.timeout(15_000),
-    });
-    const responseBody = await response.json().catch(() => ({})) as { id?: string; message?: string };
-    if (!response.ok) throw new Error(responseBody.message ?? `Email provider returned ${response.status}`);
-    return { providerMessageId: responseBody.id, result: { purpose } };
+    const config = await getAppConfig();
+    const [organization] = await db.select({ name: organizations.name, postalAddress: organizations.postalAddress }).from(organizations).where(eq(organizations.id, orgId)).limit(1);
+    let html = `<!doctype html><html><body><h2>${escapeHtml(subject)}</h2><p>Hi ${escapeHtml(contact.firstName)},</p><div>${escapeHtml(step.config.body).replace(/\n/g, "<br>")}</div></body></html>`;
+    let headers: Record<string, string> | undefined;
+    if (purpose !== "transactional") {
+      const postalAddress = organization?.postalAddress?.trim();
+      if (!postalAddress) throw new Error(POSTAL_ADDRESS_REQUIRED);
+      if (!config.appUrl) throw new Error("The public app address is not configured, so unsubscribe links cannot be built");
+      const unsubscribeUrl = contactUnsubscribeUrl(config.appUrl, orgId, contactId);
+      html = appendToBody(html, marketingFooter({ senderName: organization.name, postalAddress, unsubscribeUrl }));
+      headers = unsubscribeHeaders(unsubscribeUrl, config.unsubscribeEmail || config.supportEmail);
+    }
+    const sender = await resolveSender(orgId, { fromName: organization?.name });
+    const reservation = await reserveUsage(orgId, "workflow_messages");
+    let sent: { id: string | null };
+    try {
+      sent = await sendEmail({ from: sender.from, ...(sender.replyTo ? { replyTo: sender.replyTo } : {}), to: contact.email, subject, html, headers, idempotencyKey });
+    } catch (error) {
+      await reservation.release();
+      throw error;
+    }
+    return { providerMessageId: sent.id ?? undefined, result: { purpose } };
   }
 
   if (step.type === "update_contact") {

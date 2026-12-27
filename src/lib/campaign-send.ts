@@ -1,9 +1,13 @@
 import { enqueueWebhookEvent } from "@/lib/webhooks";
 import { db } from "@/db";
-import { campaigns, contactConsents, contacts, emailDeliveries, emailSuppressions } from "@/db/schema";
-import { signUnsubscribe } from "@/lib/unsubscribe";
-import { and, count, desc, eq, isNotNull, sql } from "drizzle-orm";
-import { Resend } from "resend";
+import { campaigns, contactConsents, contacts, emailDeliveries, emailSuppressions, organizations } from "@/db/schema";
+import { campaignUnsubscribeUrl } from "@/lib/unsubscribe";
+import { getAppConfig } from "@/lib/app-config";
+import { reserveUsage } from "@/lib/entitlements";
+import { EMAIL_NOT_CONFIGURED, isEmailConfigured, resolveSender, sendEmail } from "@/lib/mailer";
+import { appendToBody, escapeHtml, marketingFooter, POSTAL_ADDRESS_REQUIRED, unsubscribeHeaders } from "@/lib/marketing-email";
+import { PlanLimitError } from "@/lib/plan-rules";
+import { and, count, desc, eq, inArray, isNotNull, isNull, sql } from "drizzle-orm";
 import { recipientTrackingId, signTracking } from "@/lib/email-tracking";
 import { deliveryStatusTotals } from "@/lib/campaign-analytics";
 
@@ -33,13 +37,22 @@ type UploadedRecipient = {
 };
 
 export class CampaignSendError extends Error {
-  constructor(message: string, public status = 500) {
+  constructor(message: string, public status = 500, public details?: PlanLimitError["details"]) {
     super(message);
   }
 }
 
-const APP_URL = process.env.NEXT_PUBLIC_APP_URL ?? "https://convert.nxtgen-stack.com";
+/** Checked before a broadcast is stored, so a blocked send leaves nothing behind. */
+export async function requireMarketingSetup(orgId: string): Promise<{ senderName: string; postalAddress: string }> {
+  if (!isEmailConfigured()) throw new CampaignSendError(EMAIL_NOT_CONFIGURED, 503);
+  const [organization] = await db.select({ name: organizations.name, postalAddress: organizations.postalAddress })
+    .from(organizations).where(eq(organizations.id, orgId)).limit(1);
+  if (!organization?.postalAddress?.trim()) throw new CampaignSendError(POSTAL_ADDRESS_REQUIRED, 409);
+  return { senderName: organization.name, postalAddress: organization.postalAddress.trim() };
+}
+
 const SENDABLE = new Set(["draft", "scheduled"]);
+const ALREADY_SENT = ["accepted", "delivered", "delayed", "bounced", "complained", "suppressed"];
 
 function matchesFilters(contact: Recipient, filters: AudienceFilters) {
   if (filters.status) {
@@ -59,39 +72,42 @@ function matchesFilters(contact: Recipient, filters: AudienceFilters) {
   return true;
 }
 
-function injectTracking(html: string, campaignId: string, email: string) {
+function injectTracking(html: string, campaignId: string, email: string, appUrl: string) {
   const recipientId = recipientTrackingId(email);
   const withClicks = html.replace(
     /href="(https?:\/\/[^\"]+)"/gi,
-    (_, url: string) =>
-      `href="${APP_URL}/api/track/click?c=${campaignId}&r=${recipientId}&url=${encodeURIComponent(url)}&sig=${encodeURIComponent(signTracking(campaignId, recipientId, url))}"`,
+    (match, url: string) => url.startsWith(`${appUrl}/api/unsubscribe`) ? match :
+      `href="${appUrl}/api/track/click?c=${campaignId}&r=${recipientId}&url=${encodeURIComponent(url)}&sig=${encodeURIComponent(signTracking(campaignId, recipientId, url))}"`,
   );
   const pixelDestination = "open";
-  const pixel = `<img src="${APP_URL}/api/track/open?c=${campaignId}&r=${recipientId}&sig=${encodeURIComponent(signTracking(campaignId, recipientId, pixelDestination))}" width="1" height="1" style="display:none" alt="" />`;
+  const pixel = `<img src="${appUrl}/api/track/open?c=${campaignId}&r=${recipientId}&sig=${encodeURIComponent(signTracking(campaignId, recipientId, pixelDestination))}" width="1" height="1" style="display:none" alt="" />`;
   return withClicks.includes("</body>")
     ? withClicks.replace("</body>", `${pixel}</body>`)
     : withClicks + pixel;
 }
 
-function buildEmailHtml(
-  campaign: { id: string; name: string; subject: string | null; content: unknown },
-  recipient: Recipient,
-  deliveryId: string,
-) {
+function buildEmailHtml(input: {
+  campaign: { id: string; name: string; subject: string | null; content: unknown };
+  recipient: Recipient;
+  unsubscribeUrl: string;
+  appUrl: string;
+  senderName: string;
+  postalAddress: string;
+}) {
+  const { campaign, recipient, unsubscribeUrl } = input;
   const fullName = `${recipient.firstName}${recipient.lastName ? ` ${recipient.lastName}` : ""}`;
-  const unsubUrl = `${APP_URL}/api/unsubscribe?c=${campaign.id}&d=${deliveryId}&t=${encodeURIComponent(signUnsubscribe(campaign.id, deliveryId))}`;
-  const rawContent = typeof campaign.content === "string" ? campaign.content : null;
-  let html = rawContent?.trim()
-    ? rawContent
-        .replace(/\{\{name\}\}/gi, fullName)
-        .replace(/\{\{first_name\}\}/gi, recipient.firstName)
-        .replace(/\{\{last_name\}\}/gi, recipient.lastName ?? "")
-        .replace(/\{\{unsubscribe_url\}\}/gi, unsubUrl)
-    : `<!DOCTYPE html><html><body style="margin:0;padding:0;background:#0a0f1e"><div style="font-family:Inter,sans-serif;max-width:600px;margin:0 auto;padding:40px 24px;background:#0a0f1e;color:#e2e8f0"><h2 style="font-size:22px;font-weight:700;color:#f8fafc;margin-bottom:16px">${campaign.subject ?? campaign.name}</h2><p style="font-size:15px;color:#94a3b8;margin-bottom:20px">Hi ${fullName},</p><p style="font-size:14px;color:#cbd5e1;line-height:1.7">This message was sent to you as part of the <strong style="color:#f8fafc">${campaign.name}</strong> campaign.</p><hr style="border:none;border-top:1px solid #1e293b;margin:32px 0"/><p style="font-size:12px;color:#475569">You are receiving this email because you are in our system. <a href="${unsubUrl}" style="color:#6366f1;text-decoration:none">Unsubscribe</a></p></div></body></html>`;
-  if (!/\{\{unsubscribe_url\}\}/i.test(rawContent ?? "") && !html.includes(unsubUrl)) {
-    html += `<p style="font-size:12px;color:#64748b;margin-top:32px"><a href="${unsubUrl}">Unsubscribe</a></p>`;
-  }
-  return injectTracking(html, campaign.id, recipient.email);
+  // Contact names come from forms and imports, so they are escaped before they enter HTML.
+  const values: Record<string, string> = {
+    name: escapeHtml(fullName),
+    first_name: escapeHtml(recipient.firstName),
+    last_name: escapeHtml(recipient.lastName ?? ""),
+    unsubscribe_url: unsubscribeUrl,
+  };
+  const content = typeof campaign.content === "string" && campaign.content.trim()
+    ? campaign.content.replace(/\{\{(name|first_name|last_name|unsubscribe_url)\}\}/gi, (_, key: string) => values[key.toLowerCase()])
+    : `<!DOCTYPE html><html><body style="margin:0;padding:24px;font-family:Arial,sans-serif;color:#0f172a"><h2>${escapeHtml(campaign.subject ?? campaign.name)}</h2><p>Hi ${values.name},</p></body></html>`;
+  const html = appendToBody(content, marketingFooter({ senderName: input.senderName, postalAddress: input.postalAddress, unsubscribeUrl }));
+  return injectTracking(html, campaign.id, recipient.email, input.appUrl);
 }
 
 function normalizeUploadedRecipients(value: unknown): Recipient[] {
@@ -117,8 +133,7 @@ function normalizeUploadedRecipients(value: unknown): Recipient[] {
 }
 
 export async function sendCampaign(orgId: string, campaignId: string) {
-  const resendKey = process.env.RESEND_API_KEY;
-  if (!resendKey) throw new CampaignSendError("RESEND_API_KEY is not configured", 503);
+  if (!isEmailConfigured()) throw new CampaignSendError(EMAIL_NOT_CONFIGURED, 503);
 
   const [campaign] = await db
     .select()
@@ -154,7 +169,7 @@ export async function sendCampaign(orgId: string, campaignId: string) {
       score: contacts.score,
     })
     .from(contacts)
-    .where(and(eq(contacts.organizationId, orgId), isNotNull(contacts.email)));
+    .where(and(eq(contacts.organizationId, orgId), isNotNull(contacts.email), isNull(contacts.archivedAt)));
 
   const existing = contactRows
     .filter((contact): contact is typeof contact & { email: string } => Boolean(contact.email))
@@ -212,6 +227,28 @@ export async function sendCampaign(orgId: string, campaignId: string) {
     throw new CampaignSendError("No contacts matched the campaign audience", 400);
   }
 
+  const setup = await requireMarketingSetup(orgId);
+  const config = await getAppConfig();
+  if (!config.appUrl) throw new CampaignSendError("The public app address is not configured, so unsubscribe links cannot be built", 503);
+  const sender = await resolveSender(orgId, { fromName: campaign.fromName || setup.senderName, fromEmail: campaign.fromEmail, replyTo: campaign.replyTo });
+
+  // A retry only pays for recipients that were not accepted the first time.
+  const accepted = await db.select({ recipientHash: emailDeliveries.recipientHash }).from(emailDeliveries).where(and(
+    eq(emailDeliveries.organizationId, orgId),
+    eq(emailDeliveries.campaignId, campaignId),
+    inArray(emailDeliveries.status, ALREADY_SENT),
+  ));
+  const acceptedHashes = new Set(accepted.map((row) => row.recipientHash));
+  const needed = recipients.filter((recipient) => !acceptedHashes.has(recipientTrackingId(recipient.email))).length;
+  let reservation: Awaited<ReturnType<typeof reserveUsage>>;
+  try {
+    reservation = await reserveUsage(orgId, "email_sends", needed);
+  } catch (error) {
+    if (error instanceof PlanLimitError) throw new CampaignSendError(error.message, error.status, error.details);
+    throw error;
+  }
+  let acceptedNow = 0;
+
   const originalStatus = campaign.status ?? "draft";
   await db
     .update(campaigns)
@@ -219,10 +256,6 @@ export async function sendCampaign(orgId: string, campaignId: string) {
     .where(and(eq(campaigns.id, campaignId), eq(campaigns.organizationId, orgId)));
 
   try {
-    const resend = new Resend(resendKey);
-    const from = campaign.fromEmail && campaign.fromName
-      ? `${campaign.fromName} <${campaign.fromEmail}>`
-      : process.env.EMAIL_FROM ?? "NxtGen Convergence <noreply@nxtgen-stack.com>";
     const batchSize = 10;
 
     for (let index = 0; index < recipients.length; index += batchSize) {
@@ -246,7 +279,7 @@ export async function sendCampaign(orgId: string, campaignId: string) {
             .where(eq(emailDeliveries.idempotencyKey, idempotencyKey))
             .limit(1))[0];
           if (!delivery) throw new Error("Unable to create recipient delivery record");
-          if (["accepted", "delivered"].includes(delivery.status)) return;
+          if (ALREADY_SENT.includes(delivery.status)) return;
 
           await db.update(emailDeliveries).set({
             status: "sending",
@@ -256,18 +289,20 @@ export async function sendCampaign(orgId: string, campaignId: string) {
           }).where(and(eq(emailDeliveries.id, delivery.id), eq(emailDeliveries.organizationId, orgId)));
 
           try {
-            const result = await resend.emails.send({
-              from,
+            const unsubscribeUrl = campaignUnsubscribeUrl(config.appUrl, campaignId, delivery.id);
+            const result = await sendEmail({
+              from: sender.from,
+              ...(sender.replyTo ? { replyTo: sender.replyTo } : {}),
               to: recipient.email,
               subject: campaign.subject ?? campaign.name,
-              html: buildEmailHtml({ ...campaign, id: campaignId }, recipient, delivery.id),
-              headers: { "X-NxtGen-Delivery-Id": delivery.id },
+              html: buildEmailHtml({ campaign: { ...campaign, id: campaignId }, recipient, unsubscribeUrl, appUrl: config.appUrl, ...setup }),
+              headers: { "X-NxtGen-Delivery-Id": delivery.id, ...unsubscribeHeaders(unsubscribeUrl, config.unsubscribeEmail || config.supportEmail) },
               tags: [{ name: "nxtgen_delivery_id", value: delivery.id }],
             });
-            if (result.error) throw new Error(result.error.message);
+            acceptedNow += 1;
             await db.update(emailDeliveries).set({
               status: "accepted",
-              providerMessageId: result.data?.id ?? null,
+              providerMessageId: result.id,
               acceptedAt: new Date(),
               updatedAt: new Date(),
             }).where(and(eq(emailDeliveries.id, delivery.id), eq(emailDeliveries.organizationId, orgId)));
@@ -306,5 +341,7 @@ export async function sendCampaign(orgId: string, campaignId: string) {
       .set({ status: originalStatus as "draft" | "scheduled", sentAt: null, updatedAt: new Date() })
       .where(and(eq(campaigns.id, campaignId), eq(campaigns.organizationId, orgId)));
     throw error;
+  } finally {
+    await reservation.release(needed - acceptedNow);
   }
 }

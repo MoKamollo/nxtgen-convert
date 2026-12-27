@@ -15,7 +15,7 @@ async function POSTHandler(
     console.error("[campaign-send]", error);
     const status = error instanceof CampaignSendError ? error.status : 500;
     return NextResponse.json(
-      { error: error instanceof Error ? error.message : "Failed to send campaign" },
+      { error: error instanceof Error ? error.message : "Failed to send campaign", ...(error instanceof CampaignSendError ? error.details : {}) },
       { status },
     );
   }

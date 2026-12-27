@@ -5,13 +5,14 @@ import { contacts, deals, tickets, workflows, campaigns } from "@/db/schema";
 import { eq } from "drizzle-orm";
 import Groq from "groq-sdk";
 import { fetchBrainContext } from "@/lib/brain";
+import { reserveUsage } from "@/lib/entitlements";
 
 async function POSTHandler(request: NextRequest) {
   const orgId = request.headers.get("x-tenant-id");
   if (!orgId) return NextResponse.json({ error: "Not authenticated" }, { status: 401 });
 
   if (!process.env.GROQ_API_KEY) {
-    return NextResponse.json({ error: "AI assistant not configured — add GROQ_API_KEY to environment variables" }, { status: 503 });
+    return NextResponse.json({ error: "The AI assistant is not set up yet. Ask your administrator to add the AI key." }, { status: 503 });
   }
 
   const body = await request.json().catch(() => null) as { message?: unknown; history?: unknown } | null;
@@ -27,6 +28,8 @@ async function POSTHandler(request: NextRequest) {
     : [];
 
   if (!userMessage) return NextResponse.json({ error: "Message required" }, { status: 400 });
+
+  const reservation = await reserveUsage(orgId, "ai_requests");
 
   // Fetch live CRM snapshot
   const [contactRows, dealRows, ticketRows, workflowRows, campaignRows] = await Promise.all([
@@ -97,6 +100,7 @@ RULES:
     const reply = response.choices[0]?.message?.content ?? "";
     return NextResponse.json({ reply });
   } catch (err) {
+    await reservation.release();
     console.error(err);
     return NextResponse.json({ error: "AI request failed" }, { status: 500 });
   }

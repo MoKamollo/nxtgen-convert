@@ -9,7 +9,7 @@
     "typecheck": "tsc --noEmit",
     "db:push": "drizzle-kit push --config=drizzle.config.ts",
     "db:studio": "drizzle-kit studio --config=drizzle.config.ts",
-    "test": "node --experimental-strip-types --test tests/foundation.test.ts tests/migrations.test.mjs tests/security-static.test.mjs",
+    "test": "node --experimental-strip-types --test tests/foundation.test.ts tests/launch.test.ts tests/migrations.test.mjs tests/security-static.test.mjs",
     "secrets:migrate:dry": "node scripts/migrate-legacy-secrets.mjs",
     "secrets:migrate": "node scripts/migrate-legacy-secrets.mjs --apply",
     "test:security": "node --test tests/security-static.test.mjs",

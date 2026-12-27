@@ -9,6 +9,8 @@ import { clientIp, hashSensitive, isSameOriginMutation, isValidCsrfToken, reques
 import { enqueueWebhookEvent, processDueWebhookDeliveries } from "@/lib/webhooks";
 import { authenticateApiKey } from "@/lib/api-keys";
 import { recordOperationalEvent } from "@/lib/operations";
+import { assertFeature } from "@/lib/entitlements";
+import { apiFeature, PlanLimitError } from "@/lib/plan-rules";
 
 export type RouteContext = { params?: Promise<Record<string, string>> };
 export type RouteHandler<TContext = RouteContext> = (request: NextRequest, context: TContext) => Promise<Response> | Response;
@@ -17,6 +19,18 @@ function responseWithRateHeaders(response: Response, remaining: number, resetAt:
   response.headers.set("x-ratelimit-remaining", String(remaining));
   response.headers.set("x-ratelimit-reset", resetAt.toISOString());
   return response;
+}
+
+/** Runs the handler inside the plan: a locked feature or a reached limit answers 402. */
+async function runWithinPlan(organizationId: string, request: NextRequest, run: () => Promise<Response> | Response): Promise<Response> {
+  try {
+    const feature = apiFeature(request.nextUrl.pathname, request.method);
+    if (feature) await assertFeature(organizationId, feature);
+    return await run();
+  } catch (error) {
+    if (error instanceof PlanLimitError) return NextResponse.json({ error: error.message, ...error.details }, { status: error.status });
+    throw error;
+  }
 }
 
 export function withApiGuard<TContext = RouteContext>(handler: RouteHandler<TContext>): RouteHandler<TContext> {
@@ -83,7 +97,7 @@ export function withApiGuard<TContext = RouteContext>(handler: RouteHandler<TCon
 
     const started = Date.now();
     try {
-      const response = await withTenantDatabase(tenantId, () => Promise.resolve(handler(request, context)));
+      const response = await withTenantDatabase(tenantId, () => runWithinPlan(tenantId, request, () => handler(request, context)));
       const result = response.status >= 200 && response.status < 400 ? "success" : "failure";
       if (response.status >= 500) {
         await recordOperationalEvent({
@@ -161,7 +175,7 @@ export function withApiKeyGuard<TContext = RouteContext>(requiredScope: string, 
     const mutation = !["GET", "HEAD", "OPTIONS"].includes(request.method.toUpperCase());
     const action = `public_api.${request.nextUrl.pathname.replace(/^\/api\/public\/v1\//, "").replace(/\//g, ".")}.${request.method.toLowerCase()}`;
     try {
-      const response = await withTenantDatabase(key.organizationId, () => Promise.resolve(handler(guarded, context)));
+      const response = await withTenantDatabase(key.organizationId, () => runWithinPlan(key.organizationId, request, () => handler(guarded, context)));
       const result = response.status >= 200 && response.status < 400 ? "success" : "failure";
       await recordAudit({ organizationId: key.organizationId, actorType: "api_key", action, result, requestId: id, ipHash, userAgentHash, metadata: { apiKeyId: key.id, requiredScope, status: response.status } });
       if (mutation && result === "success") {
