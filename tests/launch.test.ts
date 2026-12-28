@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { invitationEmail, standardEmailHtml, type StandardEmail } from "../src/lib/email-template.ts";
 import { RESET_TOKEN } from "../src/lib/reset-token.ts";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
@@ -260,4 +261,21 @@ test("a mistyped email or phone number is explained", () => {
 test("only the exact token shape opens the reset form", () => {
   assert.ok(RESET_TOKEN.test("0123456789abcdef".repeat(4)));
   for (const bad of ["", "a".repeat(63), "a".repeat(65), "A".repeat(64), `${"a".repeat(64)}\n`, "<script>"]) assert.ok(!RESET_TOKEN.test(bad), JSON.stringify(bad));
+});
+
+test("the app's email design equals the shared NxtGen template", () => {
+  const cases = JSON.parse(readFileSync(new URL("./fixtures/standard-email.json", import.meta.url), "utf8")) as Record<string, { data: Record<string, string>; html: string }>;
+  for (const [name, { data, html }] of Object.entries(cases)) {
+    const email = Object.fromEntries(Object.entries(data).map(([key, value]) => [key.replace(/_(\w)/g, (_, letter: string) => letter.toUpperCase()), value])) as StandardEmail;
+    // PHP writes an apostrophe as &#039; and this app as &#39;. Both show the same.
+    assert.equal(standardEmailHtml(email, 2026), html.replaceAll("&#039;", "&#39;"), name);
+  }
+});
+
+test("the invitation keeps its words and link, and treats names as text", () => {
+  const acceptUrl = "https://app.example/invite/accept?token=a%2Bb";
+  const { subject, html } = invitationEmail({ brand: "NxtGen Convergence", workspace: "<b>Acme</b>", role: "admin", acceptUrl, appUrl: "https://app.example" });
+  assert.equal(subject, "Invitation to <b>Acme</b>");
+  assert.ok(html.includes("NXTGEN_EMAIL_TEMPLATE") && html.includes(`href="${acceptUrl}"`) && html.includes("&lt;b&gt;Acme") && !html.includes("<b>Acme"));
+  for (const words of ["You have been invited to NxtGen Convergence as admin.", "Sign in or create your account, then accept the invitation.", "Accept invitation", "This secure link expires in 72 hours and can be used once."]) assert.ok(html.includes(words), words);
 });

@@ -7,7 +7,7 @@ import { withApiGuard } from "@/lib/api-guard";
 import { getAppConfig } from "@/lib/app-config";
 import { assertSeatCapacity } from "@/lib/entitlements";
 import { isSystemEmailConfigured, sendSystemEmail, SYSTEM_EMAIL_NOT_CONFIGURED } from "@/lib/mailer";
-import { escapeHtml } from "@/lib/marketing-email";
+import { invitationEmail } from "@/lib/email-template";
 import { hashSensitive } from "@/lib/request-security";
 
 const VALID_ROLES = new Set(["admin", "manager", "member", "viewer"]);
@@ -55,13 +55,7 @@ async function POSTHandler(request: NextRequest) {
   const appUrl = config.appUrl || request.nextUrl.origin;
   const acceptUrl = `${appUrl}/invite/accept?token=${encodeURIComponent(rawToken)}`;
   try {
-    await sendSystemEmail({ to: email, subject: `Invitation to ${org.name}`, html: `
-      <div style="font-family:Inter,Arial,sans-serif;max-width:520px;margin:auto;padding:32px;background:#080f1e;color:#f8fafc;border-radius:12px">
-        <h1 style="font-size:22px;margin:0 0 12px">Join ${escapeHtml(org.name)}</h1>
-        <p style="color:#94a3b8;line-height:1.6">You have been invited to ${escapeHtml(config.brandName)} as <strong>${role}</strong>. Sign in or create your account, then accept the invitation.</p>
-        <a href="${acceptUrl}" style="display:inline-block;margin-top:18px;padding:11px 18px;border-radius:8px;background:#7B6EF6;color:white;text-decoration:none;font-weight:600">Accept invitation</a>
-        <p style="color:#64748b;font-size:12px;margin-top:24px">This secure link expires in 72 hours and can be used once.</p>
-      </div>` });
+    await sendSystemEmail({ to: email, ...invitationEmail({ brand: config.brandName, workspace: org.name, role: String(role), acceptUrl, appUrl }) });
   } catch (error) {
     await db.update(organizationInvitations).set({ status: "delivery_failed", updatedAt: new Date() }).where(eq(organizationInvitations.id, invitation.id));
     return NextResponse.json({ error: "Invitation was not activated because email delivery failed", detail: error instanceof Error ? error.message : undefined }, { status: 502 });
