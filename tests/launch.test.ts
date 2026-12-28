@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { RESET_TOKEN } from "../src/lib/reset-token.ts";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { aiConnection, completeChat } from "../src/lib/ai.ts";
@@ -254,4 +255,9 @@ test("a mistyped email or phone number is explained", () => {
   assert.equal(invalidContactValue({ email: "", phone: null }), null);
   assert.match(String(invalidContactValue({ email: "nope" })), /email/);
   assert.match(String(invalidContactValue({ phone: "12" })), /phone/);
+});
+
+test("only the exact token shape opens the reset form", () => {
+  assert.ok(RESET_TOKEN.test("0123456789abcdef".repeat(4)));
+  for (const bad of ["", "a".repeat(63), "a".repeat(65), "A".repeat(64), `${"a".repeat(64)}\n`, "<script>"]) assert.ok(!RESET_TOKEN.test(bad), JSON.stringify(bad));
 });

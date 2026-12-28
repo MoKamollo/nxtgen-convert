@@ -24,14 +24,14 @@ export async function POST(request: NextRequest) {
   } catch (err) {
     console.error("[auth.login] Rate limit check failed:", err instanceof Error ? err.message : err);
   }
-  if (rateLimited) return NextResponse.json({ error: "Too many login attempts. Try again later.", requestId: id }, { status: 429 });
+  if (rateLimited) return NextResponse.json({ error: "Too many attempts. Please wait 15 minutes.", requestId: id }, { status: 429 });
 
   try {
     const body = await request.json();
     const email = String(body.email ?? "").trim().toLowerCase();
     const password = String(body.password ?? "");
     if (!email || !password || password.length > 256) {
-      return NextResponse.json({ error: "Email and password required", requestId: id }, { status: 400 });
+      return NextResponse.json({ error: "Email and password are required.", requestId: id }, { status: 400 });
     }
 
     const spaceRes = await fetch(await spaceUrl("login"), {
@@ -44,11 +44,11 @@ export async function POST(request: NextRequest) {
     if (!spaceRes.ok || !spaceData.user) {
       await recordAudit({ action: "auth.login", result: "denied", requestId: id, ipHash: hashSensitive(ip), userAgentHash: hashSensitive(userAgent), metadata: { emailHash: hashSensitive(email), upstreamStatus: spaceRes.status } });
       if (spaceRes.status === 403 && spaceData.code === "email_not_verified") {
-        return NextResponse.json({ error: "Verify your email first. Open the link we sent you, or ask for a new one.", code: "email_not_verified", requestId: id }, { status: 403 });
+        return NextResponse.json({ error: "Please confirm your email address first. Use the link we emailed you when you signed up, or get a new one below.", code: "email_not_verified", requestId: id }, { status: 403 });
       }
-      if (spaceRes.status === 429) return NextResponse.json({ error: "Too many login attempts. Wait a few minutes and try again.", requestId: id }, { status: 429 });
+      if (spaceRes.status === 429) return NextResponse.json({ error: "Too many attempts. Please wait a few minutes and try again.", requestId: id }, { status: 429 });
       if (spaceRes.status >= 500) return NextResponse.json({ error: "Authentication service unavailable", requestId: id }, { status: 503 });
-      return NextResponse.json({ error: "Invalid credentials", requestId: id }, { status: 401 });
+      return NextResponse.json({ error: "Invalid email or password.", requestId: id }, { status: 401 });
     }
 
     const payload = await provisionAuthenticatedSession({

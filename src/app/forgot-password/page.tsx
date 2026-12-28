@@ -9,11 +9,10 @@ export const dynamic = "force-dynamic";
 
 export default async function ForgotPasswordPage() {
   return (
-    <AuthShell config={await getPublicConfig()} label="Reset password">
+    <AuthShell config={await getPublicConfig()}>
       <h1>Reset your password</h1>
-      <p className="auth-sub">Enter your email and we will send you a secure reset link.</p>
+      <p className="auth-sub">Remembered it? <Link href="/login">Sign in</Link></p>
       <ForgotPasswordForm />
-      <p className="auth-foot">Remembered it? <Link href="/login" className="auth-link">Back to sign in</Link></p>
     </AuthShell>
   );
 }

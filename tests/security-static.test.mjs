@@ -480,6 +480,15 @@ test("every account request names this product, and the AI page names no provide
   assert.doesNotMatch(read("ai/assistant/page.tsx"), /groq|openai/i);
 });
 
+test("the reset password page is public, checks its request and passes only a well-formed token on", () => {
+  const read = (path) => readFileSync(new URL(`../src/${path}`, import.meta.url), "utf8");
+  assert.match(read("middleware.ts"), /"\/reset-password"/);
+  assert.match(read("middleware.ts"), /"\/api\/auth\/reset-password"/);
+  const route = read("app/api/auth/reset-password/route.ts");
+  for (const guard of [/isSameOriginMutation/, /isValidCsrfToken/, /checkRateLimit/, /RESET_TOKEN\.test/]) assert.match(route, guard);
+  assert.doesNotMatch(route, /console\.[a-z]+\([^)]*(token|password)\b(?!\])/);
+});
+
 test("the form embed code points at an address that other websites can load", () => {
   const read = (path) => readFileSync(new URL(`../${path}`, import.meta.url), "utf8");
   assert.match(read("src/app/api/forms/route.ts"), /\/forms\/\$\{created\.id\}\.js/);

@@ -46,7 +46,8 @@ export async function POST(request: NextRequest) {
     const regData = await regRes.json().catch(() => ({}));
     if (!regRes.ok) {
       await discardTermsAcceptance(acceptanceId);
-      return NextResponse.json({ error: regData.error ?? "Registration failed." }, { status: 400 });
+      if (regRes.status === 409) return NextResponse.json({ error: "An account with this email already exists.", code: "account_exists" }, { status: 400 });
+      return NextResponse.json({ error: regData.error ?? "Registration failed. Please try again." }, { status: 400 });
     }
     if (regData.status === "verify_email") return NextResponse.json({ ok: true, verify: true });
     if (!regData.user) return NextResponse.json({ error: "Registration response was incomplete." }, { status: 502 });

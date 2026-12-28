@@ -8,12 +8,12 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ error: "Request verification failed" }, { status: 403 });
   }
   const rate = await checkRateLimit(clientIp(request), "auth.forgot_password", 5, 60 * 60);
-  if (!rate.allowed) return NextResponse.json({ error: "Too many reset requests. Try again later." }, { status: 429 });
+  if (!rate.allowed) return NextResponse.json({ error: "Too many requests. Please wait a few minutes and try again." }, { status: 429 });
   try {
     const body = await request.json();
     const email = String(body.email ?? "").trim().toLowerCase();
     if (!/^\S+@\S+\.\S+$/.test(email)) {
-      return NextResponse.json({ error: "Enter a valid email address" }, { status: 400 });
+      return NextResponse.json({ error: "Please enter a valid email address." }, { status: 400 });
     }
     const { spaceProductKey } = await getAppConfig();
     const response = await fetch(await spaceUrl("forgotPassword"), {

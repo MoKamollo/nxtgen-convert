@@ -1,44 +1,53 @@
 "use client";
 import { useState } from "react";
-import { AlertCircle, CheckCircle, Eye, EyeOff } from "lucide-react";
+import { AlertCircle, Check, Eye, EyeOff, Lock, type LucideIcon } from "lucide-react";
 import { apiFetch } from "@/lib/org";
 
-type FieldProps = Omit<React.InputHTMLAttributes<HTMLInputElement>, "onChange" | "value"> & { id: string; label: string; value: string; onChange: (value: string) => void; hint?: string };
+type FieldProps = Omit<React.InputHTMLAttributes<HTMLInputElement>, "onChange" | "value"> & {
+  id: string; label: string; value: string; onChange: (value: string) => void; icon?: LucideIcon; note?: string;
+};
 
-export function AuthField({ id, label, value, onChange, hint, ...props }: FieldProps) {
+export function AuthField({ id, label, value, onChange, icon: Icon, note, children, ...props }: FieldProps) {
   return (
     <div className="auth-field">
-      <label htmlFor={id}>{label}</label>
-      <input {...props} id={id} value={value} onChange={(event) => onChange(event.target.value)} aria-describedby={hint ? `${id}-hint` : undefined} />
-      {hint && <p id={`${id}-hint`} className="auth-hint">{hint}</p>}
+      <label htmlFor={id}>{label}{note && <> <span className="auth-note">{note}</span></>}</label>
+      <div className="auth-input">
+        {Icon && <Icon size={14} aria-hidden className="auth-icon" />}
+        <input {...props} id={id} value={value} onChange={(event) => onChange(event.target.value)} className={Icon ? undefined : "auth-plain"} />
+        {children}
+      </div>
     </div>
   );
 }
 
-export function PasswordField({ id, label, value, onChange, hint, ...props }: FieldProps) {
+export function PasswordField(props: FieldProps) {
   const [visible, setVisible] = useState(false);
   return (
-    <div className="auth-field">
-      <label htmlFor={id}>{label}</label>
-      <div className="relative">
-        <input {...props} id={id} type={visible ? "text" : "password"} value={value} onChange={(event) => onChange(event.target.value)} aria-describedby={hint ? `${id}-hint` : undefined} className="pr-11" />
-        <button type="button" onClick={() => setVisible((current) => !current)} aria-label={visible ? "Hide password" : "Show password"} className="auth-reveal">
-          {visible ? <EyeOff size={16} /> : <Eye size={16} />}
-        </button>
-      </div>
-      {hint && <p id={`${id}-hint`} className="auth-hint">{hint}</p>}
-    </div>
+    <AuthField placeholder="••••••••••••" icon={Lock} {...props} type={visible ? "text" : "password"}>
+      <button type="button" onClick={() => setVisible((current) => !current)} aria-label={visible ? "Hide password" : "Show password"} className="auth-reveal">
+        {visible ? <EyeOff size={14} /> : <Eye size={14} />}
+      </button>
+    </AuthField>
   );
 }
 
-export function AuthNotice({ tone, children }: { tone: "error" | "success"; children: React.ReactNode }) {
-  const Icon = tone === "error" ? AlertCircle : CheckCircle;
-  return <div role={tone === "error" ? "alert" : "status"} className={`auth-notice auth-notice-${tone}`}><Icon size={15} className="mt-0.5 shrink-0" /><div>{children}</div></div>;
+export function PasswordRules({ password }: { password: string }) {
+  const rules: Array<[string, boolean]> = [["At least 12 characters", password.length >= 12], ["Mix of letters and numbers", /[a-z]/i.test(password) && /\d/.test(password)]];
+  return <div className="auth-rules">{rules.map(([text, met]) => <div key={text} className={met ? "auth-rule-met" : undefined}><Check size={11} strokeWidth={2.5} aria-hidden />{text}</div>)}</div>;
+}
+
+export function AuthNotice({ tone, icon = true, children }: { tone: "error" | "success" | "plain"; icon?: boolean; children: React.ReactNode }) {
+  const Icon = tone === "error" ? AlertCircle : Check;
+  return <div role={tone === "error" ? "alert" : "status"} className={`auth-notice auth-notice-${tone}`}>{icon && <Icon size={14} aria-hidden className="shrink-0" />}<div>{children}</div></div>;
+}
+
+export function AuthDivider() {
+  return <div className="auth-or"><span>or</span></div>;
 }
 
 export function GoogleButton({ href }: { href: string }) {
   return (
-    <a href={href} className="auth-secondary">
+    <a href={href} className="auth-google">
       <svg width="16" height="16" viewBox="0 0 24 24" aria-hidden="true">
         <path fill="#4285F4" d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92c-.26 1.37-1.04 2.53-2.21 3.31v2.77h3.57c2.08-1.92 3.28-4.74 3.28-8.09z" />
         <path fill="#34A853" d="M12 23c2.97 0 5.46-.98 7.28-2.66l-3.57-2.77c-.98.66-2.23 1.06-3.71 1.06-2.86 0-5.29-1.93-6.16-4.53H2.18v2.84C3.99 20.53 7.7 23 12 23z" />
@@ -50,7 +59,7 @@ export function GoogleButton({ href }: { href: string }) {
   );
 }
 
-export function ResendVerification({ email }: { email: string }) {
+export function ResendVerification({ email, primary = false }: { email: string; primary?: boolean }) {
   const [state, setState] = useState<"idle" | "sending" | "sent">("idle");
   const [error, setError] = useState("");
   async function resend() {
@@ -59,19 +68,20 @@ export function ResendVerification({ email }: { email: string }) {
     try {
       const response = await apiFetch("/api/auth/resend-verification", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ email }) });
       const body = await response.json().catch(() => ({}));
-      if (!response.ok) throw new Error(body.error ?? "Could not send the email. Try again in a few minutes.");
+      if (!response.ok) throw new Error(body.error ?? "We could not send the email right now. Please try again shortly.");
       setState("sent");
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "Could not send the email. Try again in a few minutes.");
+      setError(cause instanceof Error ? cause.message : "We could not send the email right now. Please try again shortly.");
       setState("idle");
     }
   }
+  if (state === "sent") return <AuthNotice tone="success" icon={false}>If that account still needs confirming, a new confirmation link is on its way. Please check your inbox.</AuthNotice>;
   return (
     <>
-      <button type="button" onClick={() => void resend()} disabled={state !== "idle" || !email} className="auth-secondary">
-        {state === "sending" ? "Sending..." : state === "sent" ? "Email sent again" : "Resend verification email"}
+      {error && <AuthNotice tone="error">{error}</AuthNotice>}
+      <button type="button" onClick={() => void resend()} disabled={state !== "idle" || !email} className={primary ? "auth-primary auth-resend" : "auth-google"}>
+        {state === "sending" ? "Sending..." : "Send me a new confirmation link"}
       </button>
-      {error && <p role="alert" className="mt-2 text-xs text-red-400">{error}</p>}
     </>
   );
 }

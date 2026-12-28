@@ -2,29 +2,34 @@
 import Link from "next/link";
 import { useState, type ReactNode } from "react";
 import { useRouter } from "next/navigation";
-import { AuthField, AuthNotice, GoogleButton, PasswordField, ResendVerification, safeNext } from "@/components/auth/AuthFields";
+import { ArrowRight, Mail, User } from "lucide-react";
+import { AuthDivider, AuthField, AuthNotice, GoogleButton, PasswordField, PasswordRules, ResendVerification, safeNext } from "@/components/auth/AuthFields";
 import { apiFetch } from "@/lib/org";
 
 type Props = {
   initialEmail: string;
   next: string | null;
   choice: { planKey: string | null; billingPeriod: string | null };
-  intro: ReactNode;
+  plan: ReactNode;
   legal: ReactNode;
 };
 
-export function SignUpForm({ initialEmail, next, choice, intro, legal }: Props) {
+export function SignUpForm({ initialEmail, next, choice, plan, legal }: Props) {
   const router = useRouter();
   const [name, setName] = useState("");
   const [email, setEmail] = useState(initialEmail);
   const [password, setPassword] = useState("");
+  const [confirm, setConfirm] = useState("");
   const [error, setError] = useState("");
+  const [exists, setExists] = useState(false);
   const [loading, setLoading] = useState(false);
   const [sent, setSent] = useState(false);
-  const plan = choice.planKey ? `?${new URLSearchParams({ plan: choice.planKey, billing_period: choice.billingPeriod ?? "monthly" })}` : "";
+  const planQuery = choice.planKey ? `?${new URLSearchParams({ plan: choice.planKey, billing_period: choice.billingPeriod ?? "monthly" })}` : "";
 
   async function handleSubmit(event: React.FormEvent) {
     event.preventDefault();
+    setExists(false);
+    if (password !== confirm) { setError("Passwords do not match."); return; }
     setError("");
     setLoading(true);
     try {
@@ -34,7 +39,7 @@ export function SignUpForm({ initialEmail, next, choice, intro, legal }: Props) 
         body: JSON.stringify({ name, email, password, plan: choice.planKey, billingPeriod: choice.billingPeriod }),
       });
       const data = await response.json();
-      if (!response.ok) { setError(data.error ?? "Registration failed. Please try again."); return; }
+      if (!response.ok) { setExists(data.code === "account_exists"); setError(data.error ?? "Registration failed. Please try again."); return; }
       if (data.verify) { setSent(true); return; }
       router.push(safeNext(next) ?? safeNext(data.redirect) ?? "/dashboard");
     } catch {
@@ -45,28 +50,36 @@ export function SignUpForm({ initialEmail, next, choice, intro, legal }: Props) 
   }
 
   if (sent) return (
-    <>
+    <div className="auth-sent">
+      <div className="auth-sent-icon"><Mail size={24} aria-hidden /></div>
       <h1>Check your inbox</h1>
-      <p className="auth-sub">We sent a verification link to <strong className="text-white">{email}</strong>. Open it to activate your account, then sign in.</p>
-      <ResendVerification email={email} />
-      <p className="auth-foot">Already verified? <Link href="/login" className="auth-link">Sign in</Link></p>
-    </>
+      <p className="auth-sent-lead">We sent a verification link to</p>
+      <span className="auth-pill">{email}</span>
+      <p className="auth-sent-note">Click the link to activate your account,<br />then come back to sign in.</p>
+      <Link href="/login" className="auth-primary">Go to sign in <ArrowRight size={14} aria-hidden /></Link>
+      <div className="auth-again"><ResendVerification email={email} /></div>
+    </div>
   );
 
   return (
     <>
-      {intro}
-      {error && <AuthNotice tone="error">{error}</AuthNotice>}
+      <h1>Create your account</h1>
+      <p className="auth-sub">Already have an account? <Link href="/login">Sign in</Link></p>
+      {plan}
+      {error && <AuthNotice tone="error">{error}{exists && <> <Link href="/login">Sign in</Link></>}</AuthNotice>}
+      <GoogleButton href={`/api/auth/google${planQuery}`} />
+      <AuthDivider />
       <form onSubmit={handleSubmit}>
-        <AuthField id="name" label="Full name" type="text" autoComplete="name" required maxLength={120} value={name} onChange={setName} placeholder="Jane Smith" />
-        <AuthField id="email" label="Email address" type="email" autoComplete="email" required value={email} onChange={setEmail} placeholder="you@example.com" />
-        <PasswordField id="password" label="Password" autoComplete="new-password" required minLength={12} value={password} onChange={setPassword} placeholder="12 characters minimum" hint="Minimum 12 characters." />
-        <button type="submit" disabled={loading} className="auth-primary">{loading ? "Creating account..." : "Create account"}</button>
+        <AuthField id="name" label="Full name" icon={User} type="text" autoComplete="name" required maxLength={120} value={name} onChange={setName} placeholder="Your name" />
+        <AuthField id="email" label="Email" icon={Mail} type="email" autoComplete="email" required value={email} onChange={setEmail} placeholder="you@example.com" />
+        <div className="auth-with-rules">
+          <PasswordField id="password" label="Password" note="(min. 12 characters)" autoComplete="new-password" required minLength={12} value={password} onChange={setPassword} />
+          <PasswordRules password={password} />
+        </div>
+        <PasswordField id="confirm" label="Confirm password" autoComplete="new-password" required minLength={12} value={confirm} onChange={setConfirm} />
+        <button type="submit" disabled={loading} className="auth-primary">{loading ? "Creating account..." : <>Create account <ArrowRight size={14} aria-hidden /></>}</button>
       </form>
       {legal}
-      <p className="auth-or">or</p>
-      <GoogleButton href={`/api/auth/google${plan}`} />
-      <p className="auth-foot">Already have an account? <Link href="/login" className="auth-link">Sign in</Link></p>
     </>
   );
 }

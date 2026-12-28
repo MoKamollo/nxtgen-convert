@@ -23,6 +23,7 @@ const SETTINGS = {
   spaceLoginPath: ["space_login_path", "SPACE_LOGIN_PATH"],
   spaceRegisterPath: ["space_register_path", "SPACE_REGISTER_PATH"],
   spaceForgotPasswordPath: ["space_forgot_password_path", "SPACE_FORGOT_PASSWORD_PATH"],
+  spaceResetPasswordPath: ["space_reset_password_path", "SPACE_RESET_PASSWORD_PATH"],
   spaceResendVerificationPath: ["space_resend_verification_path", "SPACE_RESEND_VERIFICATION_PATH"],
   spaceGoogleOauthPath: ["space_google_oauth_path", "SPACE_GOOGLE_OAUTH_PATH"],
   spaceVerifyTokenPath: ["space_verify_token_path", "SPACE_VERIFY_TOKEN_PATH"],
@@ -30,7 +31,6 @@ const SETTINGS = {
   spaceSecurityUrl: ["space_security_url", "SPACE_SECURITY_URL"],
   logoOnDark: ["logo_on_dark", "LOGO_ON_DARK"],
   logoOnLight: ["logo_on_light", "LOGO_ON_LIGHT"],
-  authBackground: ["auth_background", "AUTH_BACKGROUND"],
 } as const;
 
 export type AppConfig = Record<keyof typeof SETTINGS, string>;
@@ -59,13 +59,14 @@ export async function getAppConfig(): Promise<AppConfig> {
   return Object.fromEntries(entries) as AppConfig;
 }
 
-type SpaceEndpoint = "login" | "register" | "forgotPassword" | "resendVerification" | "googleOauth" | "verifyToken";
+type SpaceEndpoint = "login" | "register" | "forgotPassword" | "resetPassword" | "resendVerification" | "googleOauth" | "verifyToken";
 
 /** Older deployments set one full URL per endpoint, so those still win. */
 const SPACE_ENDPOINTS: Record<SpaceEndpoint, [variable: string, path: keyof AppConfig]> = {
   login: ["SPACE_LOGIN_URL", "spaceLoginPath"],
   register: ["SPACE_REGISTER_URL", "spaceRegisterPath"],
   forgotPassword: ["SPACE_FORGOT_PASSWORD_URL", "spaceForgotPasswordPath"],
+  resetPassword: ["SPACE_RESET_PASSWORD_URL", "spaceResetPasswordPath"],
   resendVerification: ["SPACE_RESEND_VERIFICATION_URL", "spaceResendVerificationPath"],
   googleOauth: ["SPACE_GOOGLE_OAUTH_URL", "spaceGoogleOauthPath"],
   verifyToken: ["SPACE_VERIFY_TOKEN_URL", "spaceVerifyTokenPath"],
@@ -82,7 +83,7 @@ export async function spaceUrl(endpoint: SpaceEndpoint): Promise<string> {
 
 /** What the browser may see. */
 export type PublicConfig = Pick<AppConfig,
-  "brandName" | "marketingUrl" | "contactUrl" | "supportEmail" | "termsUrl" | "privacyUrl" | "refundUrl" | "refundDays" | "commandCenterUrl" | "logoOnDark" | "logoOnLight" | "authBackground">
+  "brandName" | "marketingUrl" | "contactUrl" | "supportEmail" | "termsUrl" | "privacyUrl" | "refundUrl" | "refundDays" | "commandCenterUrl" | "logoOnDark" | "logoOnLight">
   & { securityUrl: string };
 
 export async function getPublicConfig(): Promise<PublicConfig> {
@@ -99,7 +100,6 @@ export async function getPublicConfig(): Promise<PublicConfig> {
     commandCenterUrl: config.commandCenterUrl,
     logoOnDark: config.logoOnDark,
     logoOnLight: config.logoOnLight,
-    authBackground: config.authBackground,
     securityUrl: config.spaceSecurityUrl,
   };
 }

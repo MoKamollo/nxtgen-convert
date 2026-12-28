@@ -17,24 +17,20 @@ export default async function SignUpPage({ searchParams }: { searchParams: Promi
   const price = plan ? choice.billingPeriod === "yearly" ? plan.yearlyPrice : plan.monthlyPrice : null;
 
   return (
-    <AuthShell config={config} label="Create account">
+    <AuthShell config={config} logoHeight={46}>
       <SignUpForm
         initialEmail={first(query.email).slice(0, 320)}
         next={first(query.next) || null}
         choice={choice}
-        intro={
-          <>
-            <h1>Start your workspace</h1>
-            <p className="auth-sub">Create your {config.brandName || "workspace"} account to get started.</p>
-            {plan && price !== null && (
-              <div className="auth-plan">
-                <span>{plan.name} plan</span>
-                <strong>{price === 0 ? "Free" : <>{new Intl.NumberFormat("en-US", { style: "currency", currency: plan.currency, minimumFractionDigits: Number.isInteger(price) ? 0 : 2 }).format(price)} a {choice.billingPeriod === "yearly" ? "year" : "month"}</>}</strong>
-                <ul>{plan.highlights.map((line) => <li key={line}>{line}</li>)}</ul>
-                {price > 0 && config.refundUrl && <p>{Number(config.refundDays) ? `${Number(config.refundDays)} day refund window. ` : ""}<a href={config.refundUrl} target="_blank" rel="noopener noreferrer">Refund and Cancellation Policy</a></p>}
-              </div>
-            )}
-          </>
+        plan={
+          plan && price !== null && (
+            <div className="auth-plan">
+              <span>{plan.name} plan</span>
+              <strong>{price === 0 ? "Free" : <>{new Intl.NumberFormat("en-US", { style: "currency", currency: plan.currency, minimumFractionDigits: Number.isInteger(price) ? 0 : 2 }).format(price)} a {choice.billingPeriod === "yearly" ? "year" : "month"}</>}</strong>
+              <ul>{plan.highlights.map((line) => <li key={line}>{line}</li>)}</ul>
+              {price > 0 && config.refundUrl && <p>{Number(config.refundDays) ? `${Number(config.refundDays)} day refund window. ` : ""}<a href={config.refundUrl} target="_blank" rel="noopener noreferrer">Refund and Cancellation Policy</a></p>}
+            </div>
+          )
         }
         legal={<LegalLine config={config} lead="By creating an account" />}
       />
