@@ -53,6 +53,7 @@ async function POSTHandler(request: NextRequest) {
 
   try {
     const body = await request.json();
+    if (!String(body.name ?? "").trim()) return NextResponse.json({ error: "Company name is required" }, { status: 400 });
     const [company] = await db.insert(companies).values({
       organizationId: orgId,
       name: body.name,

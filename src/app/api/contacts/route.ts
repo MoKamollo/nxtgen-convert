@@ -1,9 +1,12 @@
 import { withApiGuard } from "@/lib/api-guard";
+import { invalidContactValue } from "@/lib/identity-values";
 import { NextRequest, NextResponse } from "next/server";
 import { db } from "@/db";
 import { contacts, companies, users, deals, contactStatusEnum, contactLifecycleHistory } from "@/db/schema";
 import { eq, sql, and, ilike, or, isNull } from "drizzle-orm";
 import { triggerAutomation } from "@/lib/automation";
+import { assertContactCapacity } from "@/lib/entitlements";
+import { PlanLimitError } from "@/lib/plan-rules";
 import { enqueueWebhookEvent } from "@/lib/webhooks";
 import { findIdentityOwner, normalizeIdentity, syncContactIdentity } from "@/lib/identity-resolution";
 import { recordCustomerTimelineEvent } from "@/lib/customer-timeline";
@@ -124,6 +127,9 @@ async function POSTHandler(request: NextRequest) {
     if (body.lastName && body.lastName.length > 100) return NextResponse.json({ error: "lastName too long (max 100 chars)" }, { status: 400 });
     if (body.status && !VALID_STATUSES.includes(body.status)) return NextResponse.json({ error: `Invalid status. Valid: ${VALID_STATUSES.join(", ")}` }, { status: 400 });
 
+    const invalidValue = invalidContactValue(body);
+    if (invalidValue) return NextResponse.json({ error: invalidValue }, { status: 400 });
+
     const normalizedEmail = body.email ? normalizeIdentity("email", String(body.email)) : null;
     if (normalizedEmail) {
       const identityOwner = await findIdentityOwner(orgId, "email", normalizedEmail);
@@ -136,8 +142,8 @@ async function POSTHandler(request: NextRequest) {
         return NextResponse.json({ error: "A contact with this email already exists", contactId: identityOwner.contactId ?? directMatch?.id }, { status: 409 });
       }
     }
-    if (body.phone) normalizeIdentity("phone", String(body.phone));
 
+    await assertContactCapacity(orgId);
     const score = calcScore({ email: normalizedEmail ?? undefined, phone: body.phone, jobTitle: body.jobTitle, source: body.source, status: body.status });
     const [contact] = await db.insert(contacts).values({
       organizationId: orgId,
@@ -167,6 +173,7 @@ async function POSTHandler(request: NextRequest) {
     await enqueueWebhookEvent(orgId, "contact.created", { contactId: contact.id, occurredAt: new Date().toISOString() });
     return NextResponse.json({ data: contact }, { status: 201 });
   } catch (error) {
+    if (error instanceof PlanLimitError) throw error;
     console.error("[contacts POST]", error);
     if (error instanceof Error && error.message.includes("IDENTITY_HASHING_SECRET")) {
       return NextResponse.json({ error: "Identity resolution is not configured" }, { status: 503 });

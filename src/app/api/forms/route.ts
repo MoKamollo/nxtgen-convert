@@ -1,4 +1,5 @@
 import { withApiGuard } from "@/lib/api-guard";
+import { getAppConfig } from "@/lib/app-config";
 import { NextRequest, NextResponse } from "next/server";
 import { db } from "@/db";
 import { marketingForms } from "@/db/schema";
@@ -46,7 +47,7 @@ async function POSTHandler(request: NextRequest) {
       .insert(marketingForms)
       .values({ organizationId: orgId, name, description: description || null, fields, status })
       .returning();
-    const appUrl = process.env.NEXT_PUBLIC_APP_URL ?? "https://convert.nxtgen-stack.com";
+    const appUrl = (await getAppConfig()).appUrl || request.nextUrl.origin;
     const embedCode = `<script src="${appUrl}/forms/${created.id}.js" async></script>`;
     const [updated] = await db
       .update(marketingForms)

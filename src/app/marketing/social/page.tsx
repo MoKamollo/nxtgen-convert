@@ -16,7 +16,7 @@ import {
   textareaClass,
   Toast,
 } from "@/components/modules/ModulePrimitives";
-import { apiFetch, apiUrl } from "@/lib/org";
+import { apiChange, apiFetch, apiUrl } from "@/lib/org";
 import {
   CalendarDays,
   Camera,
@@ -130,7 +130,7 @@ export default function Social() {
     }
   };
   const del = async (id: string) => {
-    await apiFetch(apiUrl(`/api/social-posts/${id}`), { method: "DELETE" });
+    if (!(await apiChange(`/api/social-posts/${id}`, "DELETE"))) return;
     setToast("Post deleted");
     await load();
   };
@@ -176,7 +176,7 @@ export default function Social() {
         ) : (
           <>
             <div className="flex items-center justify-between gap-3">
-              <div className="flex items-center gap-2">
+              <div className="flex min-w-0 max-w-full flex-wrap items-center gap-2">
                 <FilterTabs
                   value={platform}
                   onChange={setPlatform}
@@ -200,7 +200,7 @@ export default function Social() {
                   ]}
                 />
               </div>
-              <div className="flex items-center gap-2">
+              <div className="flex min-w-0 max-w-full flex-wrap items-center gap-2">
                 <SearchField
                   value={search}
                   onChange={setSearch}

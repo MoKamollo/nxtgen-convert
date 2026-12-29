@@ -1,10 +1,10 @@
 import { NextRequest, NextResponse } from "next/server";
 import { provisionAuthenticatedSession } from "@/lib/auth-provisioning";
+import { getAppConfig, spaceUrl } from "@/lib/app-config";
+import { discardTermsAcceptance, readPlanChoice, recordTermsAcceptance } from "@/lib/terms-acceptance";
 import { checkRateLimit } from "@/lib/rate-limit";
 import { clientIp, requestId, isSameOriginMutation, isValidCsrfToken } from "@/lib/request-security";
 import { cookieHeader, signSession } from "@/lib/session";
-
-const SPACE_REGISTER_URL = process.env.SPACE_REGISTER_URL ?? "https://space.nxtgen-stack.com/api/auth/register.php";
 
 export async function POST(request: NextRequest) {
   if (!isSameOriginMutation(request) || !isValidCsrfToken(request)) {
@@ -31,15 +31,24 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ error: "Name, valid email, and a password of at least 12 characters are required." }, { status: 400 });
     }
 
-    const appUrl = process.env.NEXT_PUBLIC_APP_URL ?? request.nextUrl.origin;
-    const regRes = await fetch(SPACE_REGISTER_URL, {
+    const config = await getAppConfig();
+    const appUrl = config.appUrl || request.nextUrl.origin;
+    const choice = await readPlanChoice(body.plan, body.billingPeriod);
+    const registerUrl = await spaceUrl("register");
+    // Recorded before the account exists: no account is created without its acceptance.
+    const acceptanceId = await recordTermsAcceptance({ email, source: "sign_up", ip, choice });
+    const regRes = await fetch(registerUrl, {
       method: "POST",
       headers: { "Content-Type": "application/json", "X-Request-ID": id },
-      body: JSON.stringify({ name, email, password, redirect_after_verify: `${appUrl}/api/auth/verified` }),
+      body: JSON.stringify({ name, email, password, redirect_after_verify: `${appUrl}/api/auth/verified`, product: config.spaceProductKey, ...(choice.planKey ? { plan: choice.planKey, billing_period: choice.billingPeriod } : {}) }),
       signal: AbortSignal.timeout(15_000),
     });
     const regData = await regRes.json().catch(() => ({}));
-    if (!regRes.ok) return NextResponse.json({ error: regData.error ?? "Registration failed." }, { status: 400 });
+    if (!regRes.ok) {
+      await discardTermsAcceptance(acceptanceId);
+      if (regRes.status === 409) return NextResponse.json({ error: "An account with this email already exists.", code: "account_exists" }, { status: 400 });
+      return NextResponse.json({ error: regData.error ?? "Registration failed. Please try again." }, { status: 400 });
+    }
     if (regData.status === "verify_email") return NextResponse.json({ ok: true, verify: true });
     if (!regData.user) return NextResponse.json({ error: "Registration response was incomplete." }, { status: 502 });
 
@@ -49,7 +58,6 @@ export async function POST(request: NextRequest) {
       email: String(regData.user.email ?? email),
       name: String(regData.user.name ?? name),
       role: regData.user.role,
-      plan: regData.user.plan,
     }, { ip, userAgent });
     const token = await signSession(payload);
     const response = NextResponse.json({ ok: true, redirect: "/dashboard" });

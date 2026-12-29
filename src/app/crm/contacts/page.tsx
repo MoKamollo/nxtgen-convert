@@ -7,16 +7,17 @@ import { Button } from "@/components/ui/Button";
 import { Avatar } from "@/components/ui/Avatar";
 import { ConfirmAction, Toast } from "@/components/modules/ModulePrimitives";
 import { formatCurrency, timeAgo, cn } from "@/lib/utils";
-import { apiFetch, apiUrl } from "@/lib/org";
+import { apiChange, apiFetch, apiUrl } from "@/lib/org";
 import {
   Search, Plus, Download, Upload,
   Mail, Phone,
   Grid3X3, List, Users, Building2,
   Pencil, BarChart2,
 } from "lucide-react";
-import { useState, useEffect, useCallback, useRef, Suspense } from "react";
+import { useState, useEffect, useCallback, Suspense } from "react";
 import { useSearchParams } from "next/navigation";
-import { X, Loader2, CheckCircle2, AlertCircle } from "lucide-react";
+import { X, Loader2, CheckCircle2 } from "lucide-react";
+import { ImportContacts } from "./ImportContacts";
 
 type Contact = {
   id: string; firstName: string; lastName: string; email: string; phone: string;
@@ -41,14 +42,10 @@ function ContactsPageInner() {
   const [loadingMore, setLoadingMore] = useState(false);
   const PAGE_SIZE = 25;
   const [showImport, setShowImport] = useState(false);
-  const [importing, setImporting] = useState(false);
-  const [importResult, setImportResult] = useState<{ inserted: number; skipped: number } | null>(null);
-  const [importError, setImportError] = useState<string | null>(null);
-  const [dragOver, setDragOver] = useState(false);
-  const fileInputRef = useRef<HTMLInputElement>(null);
   const [npsSending, setNpsSending] = useState<string | null>(null);
   const [npsSuccess, setNpsSuccess] = useState<string | null>(null);
   const [toast, setToast] = useState("");
+  const [formError, setFormError] = useState("");
 
   const load = useCallback(() => {
     setLoading(true);
@@ -72,12 +69,14 @@ function ContactsPageInner() {
   useEffect(() => { void Promise.resolve().then(load); }, [load]);
 
   const openCreate = () => {
+    setFormError("");
     setEditContact(null);
     setForm({ firstName:"", lastName:"", email:"", phone:"", status:"lead", jobTitle:"", source:"" });
     setShowModal(true);
   };
 
   const openEdit = (c: Contact) => {
+    setFormError("");
     setEditContact(c);
     setForm({ firstName: c.firstName, lastName: c.lastName ?? "", email: c.email ?? "", phone: c.phone ?? "", status: c.status, jobTitle: c.jobTitle ?? "", source: c.source ?? "" });
     setShowModal(true);
@@ -87,20 +86,24 @@ function ContactsPageInner() {
     e.preventDefault();
     if (!form.firstName.trim()) return;
     setSaving(true);
-    if (editContact) {
-      await apiFetch(apiUrl(`/api/contacts/${editContact.id}`), {
-        method: "PATCH",
+    setFormError("");
+    try {
+      const response = await apiFetch(apiUrl(editContact ? `/api/contacts/${editContact.id}` : "/api/contacts"), {
+        method: editContact ? "PATCH" : "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(form),
       });
-    } else {
-      await apiFetch(apiUrl("/api/contacts"), {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(form),
-      });
+      if (!response.ok) {
+        const body = await response.json().catch(() => ({}));
+        setFormError(body.error ?? "The contact could not be saved");
+        return;
+      }
+    } catch {
+      setFormError("Connection error. Please try again.");
+      return;
+    } finally {
+      setSaving(false);
     }
-    setSaving(false);
     setShowModal(false);
     setEditContact(null);
     setForm({ firstName:"", lastName:"", email:"", phone:"", status:"lead", jobTitle:"", source:"" });
@@ -125,7 +128,7 @@ function ContactsPageInner() {
   };
 
   const handleDelete = async (id: string) => {
-    await apiFetch(apiUrl(`/api/contacts/${id}`), { method: "DELETE" });
+    if (!(await apiChange(`/api/contacts/${id}`, "DELETE"))) return;
     setAllContacts(prev => prev.filter(c => c.id !== id));
   };
 
@@ -148,7 +151,7 @@ function ContactsPageInner() {
     const url = URL.createObjectURL(new Blob([csv], { type: "text/csv;charset=utf-8" }));
     const anchor = document.createElement("a");
     anchor.href = url;
-    anchor.download = `nxtgen-convert-contacts-${new Date().toISOString().slice(0, 10)}.csv`;
+    anchor.download = `contacts-${new Date().toISOString().slice(0, 10)}.csv`;
     anchor.click();
     URL.revokeObjectURL(url);
     setToast(`${rows.length} loaded contact${rows.length === 1 ? "" : "s"} exported`);
@@ -169,21 +172,6 @@ function ContactsPageInner() {
     setSelected([]);
     setTotalCount((current) => Math.max(0, current - archived.length));
     setToast(`${archived.length} contact${archived.length === 1 ? "" : "s"} archived`);
-  };
-
-  const handleImportFile = async (file: File) => {
-    if (!file.name.endsWith(".csv")) { setImportError("Please upload a .csv file"); return; }
-    setImporting(true);
-    setImportError(null);
-    setImportResult(null);
-    const fd = new FormData();
-    fd.append("file", file);
-    const res = await apiFetch(apiUrl("/api/contacts/import"), { method: "POST", body: fd });
-    const json = await res.json();
-    setImporting(false);
-    if (!res.ok) { setImportError(json.error ?? "Import failed"); return; }
-    setImportResult({ inserted: json.inserted, skipped: json.skipped });
-    load();
   };
 
   const filtered = allContacts.filter((c) => {
@@ -226,8 +214,8 @@ function ContactsPageInner() {
               {totalCount.toLocaleString()} total contacts · {allContacts.filter(c => c.status === "customer").length} customers
             </p>
           </div>
-          <div className="flex items-center gap-2">
-            <Button variant="outline" size="sm" icon={Upload} onClick={() => { setShowImport(true); setImportResult(null); setImportError(null); }}>
+          <div className="flex flex-wrap items-center gap-2">
+            <Button variant="outline" size="sm" icon={Upload} onClick={() => setShowImport(true)}>
               Import
             </Button>
             <Button variant="outline" size="sm" icon={Download} onClick={exportLoadedContacts} disabled={filtered.length === 0}>
@@ -265,8 +253,8 @@ function ContactsPageInner() {
         </div>
 
         {/* Toolbar */}
-        <div className="flex items-center gap-3">
-          <div className="relative flex-1 max-w-sm">
+        <div className="flex flex-wrap items-center gap-3">
+          <div className="relative min-w-48 flex-1 max-w-sm">
             <Search
               size={14}
               className="absolute left-3 top-1/2 -translate-y-1/2 text-surface-500 pointer-events-none"
@@ -293,6 +281,7 @@ function ContactsPageInner() {
 
           <div className="flex items-center rounded-lg border border-surface-700 bg-surface-900 p-0.5">
             <button
+              aria-label="Table view"
               onClick={() => setView("table")}
               className={cn(
                 "flex h-7 w-7 items-center justify-center rounded-md text-sm transition-all",
@@ -304,6 +293,7 @@ function ContactsPageInner() {
               <List size={14} />
             </button>
             <button
+              aria-label="Grid view"
               onClick={() => setView("grid")}
               className={cn(
                 "flex h-7 w-7 items-center justify-center rounded-md text-sm transition-all",
@@ -464,7 +454,7 @@ function ContactsPageInner() {
                         </div>
                       </td>
                       <td className="px-4 py-3" onClick={e => e.stopPropagation()}>
-                        <div className="flex items-center gap-1 opacity-0 group-hover:opacity-100 transition-opacity">
+                        <div className="flex items-center gap-1 lg:opacity-0 lg:group-hover:opacity-100 transition-opacity">
                           {/* Email */}
                           <div className="relative group/tip">
                             <button
@@ -503,7 +493,7 @@ function ContactsPageInner() {
                                <BarChart2 size={12} />}
                             </button>
                             <span className="pointer-events-none absolute bottom-full left-1/2 -translate-x-1/2 mb-1.5 hidden group-hover/tip:block whitespace-nowrap rounded-md bg-surface-700 px-2 py-1 text-[10px] text-surface-100 shadow-lg z-50">
-                              {!contact.email ? "No email — NPS unavailable" : "Send NPS Survey"}
+                              {!contact.email ? "No email, so no NPS survey" : "Send NPS Survey"}
                             </span>
                           </div>
                           {/* Edit */}
@@ -522,16 +512,19 @@ function ContactsPageInner() {
                 </tbody>
               </table>
             </div>
-            {filtered.length === 0 && (
-              <div className="flex flex-col items-center justify-center py-16 text-center">
+            {!loading && filtered.length === 0 && (
+              <div className="flex flex-col items-center justify-center px-4 py-16 text-center">
                 <Users size={40} className="text-surface-700 mb-3" />
-                <p className="text-sm font-semibold text-surface-300">No contacts found</p>
+                <p className="text-sm font-semibold text-surface-300">{totalCount === 0 ? "Add your first contacts" : "No contacts found"}</p>
                 <p className="text-xs text-surface-500 mt-1">
-                  Try adjusting your search or filters
+                  {totalCount === 0 ? "Bring in a list you already have, or add one person at a time." : "Try adjusting your search or filters"}
                 </p>
-                <Button variant="outline" size="sm" className="mt-4" icon={Plus} onClick={openCreate}>
-                  Add Contact
-                </Button>
+                {totalCount === 0 && (
+                  <div className="mt-4 flex flex-wrap justify-center gap-2">
+                    <Button variant="gradient" size="sm" icon={Upload} onClick={() => setShowImport(true)}>Import CSV</Button>
+                    <Button variant="outline" size="sm" icon={Plus} onClick={openCreate}>Add contact</Button>
+                  </div>
+                )}
               </div>
             )}
             <div className="flex items-center justify-between border-t border-surface-800 px-4 py-3">
@@ -579,13 +572,13 @@ function ContactsPageInner() {
                       />
                     </div>
                   </div>
-                  <div className="mt-3 flex items-center gap-2 w-full opacity-0 group-hover:opacity-100 transition-opacity">
+                  <div className="mt-3 flex items-center gap-2 w-full lg:opacity-0 lg:group-hover:opacity-100 transition-opacity">
                     {contact.email ? <a href={`mailto:${contact.email}`} className="flex-1 flex items-center justify-center gap-1 h-7 rounded-lg bg-surface-800 hover:bg-surface-700 text-xs text-surface-300 transition-colors"><Mail size={11} /> Email</a> : null}
                     {contact.phone ? <a href={`tel:${contact.phone}`} className="flex-1 flex items-center justify-center gap-1 h-7 rounded-lg bg-surface-800 hover:bg-surface-700 text-xs text-surface-300 transition-colors"><Phone size={11} /> Call</a> : null}
                     <button
                       onClick={() => handleSendNps(contact.id, contact.email)}
                       disabled={npsSending === contact.id || !contact.email}
-                      title={contact.email ? "Send NPS Survey" : "No email — NPS unavailable"}
+                      title={contact.email ? "Send NPS Survey" : "No email, so no NPS survey"}
                       className={cn("flex h-7 w-7 items-center justify-center rounded-lg transition-colors",
                         npsSuccess === contact.id ? "bg-emerald-500/20 text-emerald-400" :
                         "bg-surface-800 hover:bg-violet-500/10 text-surface-400 hover:text-violet-400")}>
@@ -604,7 +597,7 @@ function ContactsPageInner() {
       {toast && <Toast message={toast} />}
       {showModal && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm">
-          <div className="w-full max-w-lg rounded-2xl border border-surface-700 bg-surface-900 shadow-2xl">
+          <div className="max-h-[90dvh] w-full max-w-lg overflow-y-auto rounded-2xl border border-surface-700 bg-surface-900 shadow-2xl">
             <div className="flex items-center justify-between px-6 py-4 border-b border-surface-800">
               <h2 className="text-sm font-bold text-surface-100">{editContact ? "Edit Contact" : "Add Contact"}</h2>
               <button onClick={() => setShowModal(false)} className="text-surface-500 hover:text-surface-300"><X size={16} /></button>
@@ -618,13 +611,13 @@ function ContactsPageInner() {
                 </div>
                 <div>
                   <label className="block text-xs font-semibold text-surface-400 mb-1.5">Last name</label>
-                  <input value={form.lastName} onChange={e => setForm(p => ({...p, lastName: e.target.value}))} placeholder="Doe"
+                  <input value={form.lastName} onChange={e => setForm(p => ({...p, lastName: e.target.value}))} placeholder="Smith"
                     className="w-full h-9 rounded-lg border border-surface-700 bg-surface-800 px-3 text-sm text-surface-100 placeholder:text-surface-600 focus:outline-none focus:border-brand-500" />
                 </div>
               </div>
               <div>
-                <label className="block text-xs font-semibold text-surface-400 mb-1.5">Email</label>
-                <input type="email" value={form.email} onChange={e => setForm(p => ({...p, email: e.target.value}))} placeholder="jane@example.com"
+                <label className="block text-xs font-semibold text-surface-400 mb-1.5">{editContact ? "Email" : "Email *"}</label>
+                <input type="email" required={!editContact} value={form.email} onChange={e => setForm(p => ({...p, email: e.target.value}))} placeholder="jane@example.com"
                   className="w-full h-9 rounded-lg border border-surface-700 bg-surface-800 px-3 text-sm text-surface-100 placeholder:text-surface-600 focus:outline-none focus:border-brand-500" />
               </div>
               <div className="grid grid-cols-2 gap-3">
@@ -665,6 +658,7 @@ function ContactsPageInner() {
                   </select>
                 </div>
               </div>
+              {formError && <p role="alert" className="rounded-lg border border-red-500/20 bg-red-500/10 px-3 py-2 text-xs leading-5 text-red-300">{formError}</p>}
               <div className="flex justify-end gap-2 pt-2">
                 <button type="button" onClick={() => setShowModal(false)}
                   className="h-9 px-4 rounded-lg border border-surface-700 text-sm text-surface-400 hover:text-surface-200 hover:bg-surface-800 transition-colors">Cancel</button>
@@ -678,76 +672,7 @@ function ContactsPageInner() {
           </div>
         </div>
       )}
-      {/* Import Modal */}
-      {showImport && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm">
-          <div className="w-full max-w-md rounded-2xl border border-surface-700 bg-surface-900 shadow-2xl">
-            <div className="flex items-center justify-between px-6 py-4 border-b border-surface-800">
-              <h2 className="text-sm font-bold text-surface-100">Import Contacts</h2>
-              <button onClick={() => setShowImport(false)} className="text-surface-500 hover:text-surface-300"><X size={16} /></button>
-            </div>
-            <div className="p-6 space-y-4">
-              {/* Drop zone */}
-              {!importResult && (
-                <div
-                  onDragOver={e => { e.preventDefault(); setDragOver(true); }}
-                  onDragLeave={() => setDragOver(false)}
-                  onDrop={e => { e.preventDefault(); setDragOver(false); const f = e.dataTransfer.files[0]; if (f) handleImportFile(f); }}
-                  onClick={() => fileInputRef.current?.click()}
-                  className={`flex flex-col items-center justify-center gap-3 rounded-xl border-2 border-dashed p-10 cursor-pointer transition-all ${dragOver ? "border-brand-500 bg-brand-500/5" : "border-surface-700 hover:border-surface-600 hover:bg-surface-800/30"}`}>
-                  <input ref={fileInputRef} type="file" accept=".csv" className="hidden"
-                    onChange={e => { const f = e.target.files?.[0]; if (f) handleImportFile(f); e.target.value = ""; }} />
-                  {importing ? (
-                    <><Loader2 size={24} className="animate-spin text-brand-400" /><p className="text-sm text-surface-400">Processing…</p></>
-                  ) : (
-                    <><Upload size={24} className="text-surface-600" />
-                    <div className="text-center">
-                      <p className="text-sm font-semibold text-surface-300">Drop your CSV here</p>
-                      <p className="text-xs text-surface-500 mt-1">or click to browse</p>
-                    </div></>
-                  )}
-                </div>
-              )}
-
-              {/* Result */}
-              {importResult && (
-                <div className="rounded-xl border border-emerald-500/20 bg-emerald-500/5 p-5 flex items-start gap-3">
-                  <CheckCircle2 size={18} className="text-emerald-400 shrink-0 mt-0.5" />
-                  <div>
-                    <p className="text-sm font-semibold text-emerald-300">Import complete</p>
-                    <p className="text-xs text-surface-400 mt-1">{importResult.inserted} contacts imported{importResult.skipped > 0 ? ` · ${importResult.skipped} rows skipped (missing name)` : ""}</p>
-                  </div>
-                </div>
-              )}
-
-              {/* Error */}
-              {importError && (
-                <div className="rounded-xl border border-red-500/20 bg-red-500/5 p-4 flex items-start gap-3">
-                  <AlertCircle size={16} className="text-red-400 shrink-0 mt-0.5" />
-                  <p className="text-xs text-red-300">{importError}</p>
-                </div>
-              )}
-
-              {/* Format hint */}
-              <div className="rounded-lg bg-surface-800/60 p-3">
-                <p className="text-[11px] font-semibold text-surface-400 mb-1.5">Expected columns (any order):</p>
-                <p className="text-[11px] text-surface-500 font-mono leading-relaxed">First Name*, Last Name, Email, Phone, Status, Job Title, Company, Source</p>
-                <p className="text-[11px] text-surface-600 mt-1.5">* Required. Status values: lead, prospect, customer, vip, churned</p>
-              </div>
-
-              <div className="flex justify-end gap-2">
-                {importResult ? (
-                  <button onClick={() => setShowImport(false)}
-                    className="h-9 px-4 rounded-lg bg-gradient-to-r from-brand-500 to-blue-500 text-sm font-semibold text-white hover:opacity-90">Done</button>
-                ) : (
-                  <button onClick={() => setShowImport(false)}
-                    className="h-9 px-4 rounded-lg border border-surface-700 text-sm text-surface-400 hover:text-surface-200 hover:bg-surface-800 transition-colors">Cancel</button>
-                )}
-              </div>
-            </div>
-          </div>
-        </div>
-      )}
+      {showImport && <ImportContacts onClose={() => setShowImport(false)} onImported={load} />}
     </AppLayout>
   );
 }

@@ -17,6 +17,7 @@ const PUBLIC = [
   "/login",
   "/sign-up",
   "/forgot-password",
+  "/reset-password",
   "/auth/callback",
   "/invite/accept",
   "/api/auth/login",
@@ -25,9 +26,12 @@ const PUBLIC = [
   "/api/auth/google",
   "/api/auth/verified",
   "/api/auth/forgot-password",
+  "/api/auth/reset-password",
+  "/api/auth/resend-verification",
   "/api/public",
   "/api/integrations/stripe/webhook",
   "/api/integrations/resend/webhook",
+  "/api/integrations/ses/webhook",
   "/api/cron",
   "/survey",
   "/api/nps/submit",
@@ -39,6 +43,7 @@ const PUBLIC = [
 function isPublicPath(pathname: string): boolean {
   return PUBLIC.some((path) => pathname.startsWith(path))
     || /^\/api\/forms\/[^/]+\/(submit|embed)$/.test(pathname)
+    || /^\/forms\/[^/]+\.js$/.test(pathname)
     || /^\/api\/broadcasts\/[^/]+\/dispatch$/.test(pathname)
     || /^\/api\/automation\/resume\/[^/]+$/.test(pathname);
 }
@@ -89,5 +94,5 @@ export async function middleware(request: NextRequest) {
 }
 
 export const config = {
-  matcher: ["/((?!_next/static|_next/image|favicon.ico|.*\\.png$|.*\\.svg$).*)"],
+  matcher: ["/((?!_next/static|_next/image|favicon.ico|.*\\.png$|.*\\.svg$|.*\\.ico$).*)"],
 };

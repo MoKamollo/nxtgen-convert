@@ -3,6 +3,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { db } from "@/db";
 import { workflowActiveVersions, workflowEnrollments, workflowVersions, workflows } from "@/db/schema";
 import { withApiGuard } from "@/lib/api-guard";
+import { assertWorkflowCapacity } from "@/lib/entitlements";
 import { validateWorkflowDefinition } from "@/lib/workflow-validation";
 import { createDraftWorkflowVersion } from "@/lib/workflow-versions";
 
@@ -45,6 +46,7 @@ async function PATCHHandler(request: NextRequest, { params }: { params: Promise<
     if (requestedStatus === "active") return NextResponse.json({ error: "Publish the workflow to activate a version" }, { status: 409 });
     if (!["draft", "paused", "archived"].includes(requestedStatus)) return NextResponse.json({ error: "Invalid workflow status" }, { status: 400 });
     if (requestedStatus === "draft" && current.status !== "draft") return NextResponse.json({ error: "Published workflows cannot be reverted to an ungoverned draft state" }, { status: 409 });
+    if (current.status === "archived" && requestedStatus !== "archived") await assertWorkflowCapacity(orgId);
     updates.status = requestedStatus;
   }
 

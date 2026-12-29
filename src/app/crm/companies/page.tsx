@@ -2,7 +2,7 @@
 import { AppLayout } from "@/components/layout/AppLayout";
 import { ConfirmAction } from "@/components/modules/ModulePrimitives";
 import { Button } from "@/components/ui/Button";
-import { apiFetch, apiUrl } from "@/lib/org";
+import { apiChange, apiFetch, apiUrl } from "@/lib/org";
 import { Plus, Search, Building2, Globe, Users, X, Loader2, Pencil } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 
@@ -50,18 +50,17 @@ export default function CompaniesPage() {
     e.preventDefault();
     if (!form.name.trim()) return;
     setSaving(true);
-    if (editCompany) {
-      await apiFetch(apiUrl(`/api/companies/${editCompany.id}`), { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify(form) });
-    } else {
-      await apiFetch(apiUrl("/api/companies"), { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(form) });
-    }
+    const saved = editCompany
+      ? await apiChange(`/api/companies/${editCompany.id}`, "PATCH", form)
+      : await apiChange("/api/companies", "POST", form);
     setSaving(false);
+    if (!saved) return;
     closeModal();
     load();
   };
 
   const handleDelete = async (id: string) => {
-    await apiFetch(apiUrl(`/api/companies/${id}`), { method: "DELETE" });
+    if (!(await apiChange(`/api/companies/${id}`, "DELETE"))) return;
     setCompanies(prev => prev.filter(c => c.id !== id));
   };
 

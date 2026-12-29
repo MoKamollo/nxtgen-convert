@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readdirSync, readFileSync } from "node:fs";
 import { readFile, readdir } from "node:fs/promises";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -85,13 +86,23 @@ test("Resend delivery webhooks verify raw payloads and deduplicate provider even
   assert.match(route, /verifyResendWebhook\(resend, rawBody, headers, secret\)/);
   assert.match(helper, /client\.webhooks\.verify\(\{ payload, headers, webhookSecret \}\)/);
   assert.doesNotMatch(route, /webhooks\.verify\(\{[^}]*secret/s);
-  assert.match(route, /externalEventId: headers\.id/);
-  assert.match(route, /onConflictDoNothing\(\)/);
-  assert.match(route, /emailSuppressions/);
+  const events = await readFile(new URL("../src/lib/email-events.ts", import.meta.url), "utf8");
+  assert.match(route, /eventId: headers\.id/);
+  assert.match(events, /externalEventId: event\.eventId/);
+  assert.match(events, /onConflictDoNothing\(\)/);
+  assert.match(events, /emailSuppressions/);
   assert.doesNotMatch(route, /await request\.json\(\)/);
   assert.match(sender, /nxtgen_delivery_id/);
 });
 
+
+test("Amazon SES settings come only from the environment, and its events are verified before use", async () => {
+  const route = await readFile(new URL("../src/app/api/integrations/ses/webhook/route.ts", import.meta.url), "utf8");
+  const ses = await readFile(new URL("../src/lib/ses.ts", import.meta.url), "utf8");
+  assert.ok(route.indexOf("verifySnsMessage(") < route.indexOf("readSesEvent("));
+  assert.match(ses, /process\.env\.SES_SECRET_ACCESS_KEY/);
+  assert.doesNotMatch(ses, /getAppConfig|AKIA[0-9A-Z]{16}/);
+});
 
 test("operational health reports recorded signals without exposing secret values", async () => {
   const route = await readFile(new URL("../src/app/api/operations/health/route.ts", import.meta.url), "utf8");
@@ -283,20 +294,20 @@ test("production imports are backed by declared dependencies", async () => {
 test("framework security patch and lockfile remain aligned", async () => {
   const packageJson = JSON.parse(await readFile(new URL("../package.json", import.meta.url), "utf8"));
   const lock = JSON.parse(await readFile(new URL("../package-lock.json", import.meta.url), "utf8"));
-  assert.equal(packageJson.dependencies.next, "16.2.11");
-  assert.equal(packageJson.devDependencies["eslint-config-next"], "16.2.11");
-  assert.equal(lock.packages[""].dependencies.next, "16.2.11");
-  assert.equal(lock.packages[""].devDependencies["eslint-config-next"], "16.2.11");
-  assert.equal(lock.packages["node_modules/next"].version, "16.2.11");
-  assert.equal(lock.packages["node_modules/@next/env"].version, "16.2.11");
-  assert.equal(lock.packages["node_modules/eslint-config-next"].version, "16.2.11");
-  assert.equal(lock.packages["node_modules/@next/eslint-plugin-next"].version, "16.2.11");
-  assert.equal(packageJson.overrides.sharp, "0.35.3");
-  assert.equal(lock.packages["node_modules/sharp"].version, "0.35.3");
-  assert.equal(lock.packages["node_modules/@img/sharp-linux-x64"].version, "0.35.3");
-  assert.equal(lock.packages["node_modules/@img/sharp-libvips-linux-x64"].version, "1.3.2");
+  assert.equal(packageJson.dependencies.next, "16.5.3");
+  assert.equal(packageJson.devDependencies["eslint-config-next"], "16.5.3");
+  assert.equal(lock.packages[""].dependencies.next, "16.5.3");
+  assert.equal(lock.packages[""].devDependencies["eslint-config-next"], "16.5.3");
+  assert.equal(lock.packages["node_modules/next"].version, "16.5.3");
+  assert.equal(lock.packages["node_modules/@next/env"].version, "16.5.3");
+  assert.equal(lock.packages["node_modules/eslint-config-next"].version, "16.5.3");
+  assert.equal(lock.packages["node_modules/@next/eslint-plugin-next"].version, "16.5.3");
+  assert.equal(packageJson.overrides.sharp, "0.35.6");
+  assert.equal(lock.packages["node_modules/sharp"].version, "0.35.6");
+  assert.equal(lock.packages["node_modules/@img/sharp-linux-x64"].version, "0.35.6");
+  assert.equal(lock.packages["node_modules/@img/sharp-libvips-linux-x64"].version, "1.3.5");
   for (const [name, version] of Object.entries(lock.packages["node_modules/next"].optionalDependencies)) {
-    if (name.startsWith("@next/swc-")) assert.equal(version, "16.2.11");
+    if (name.startsWith("@next/swc-")) assert.equal(version, "16.5.3");
   }
 });
 
@@ -448,4 +459,40 @@ test("Stage 2 release readiness never invents external validation", async () => 
   assert.match(route, /Status is derived only from recorded validation evidence/);
   assert.match(page, /Record only completed validation/);
   assert.doesNotMatch(page, /automatically verified|live validated|production ready by default/i);
+});
+
+test("app code names no deployment address and no retired logo", () => {
+  const files = readdirSync(new URL("../src/", import.meta.url), { recursive: true, withFileTypes: true })
+    .filter((entry) => entry.isFile() && /\.(tsx?|css)$/.test(entry.name))
+    .map((entry) => join(entry.parentPath, entry.name));
+  assert.ok(files.length > 100);
+  for (const file of files) {
+    const source = readFileSync(file, "utf8");
+    assert.equal(/nxtgen-stack|nxtgen-logo\.png|nxg-logo-dark/.test(source), false, file);
+  }
+});
+
+test("every account request names this product, and the AI page names no provider", () => {
+  const read = (path) => readFileSync(new URL(`../src/app/${path}`, import.meta.url), "utf8");
+  for (const route of ["register", "google/callback", "forgot-password", "resend-verification"]) {
+    assert.match(read(`api/auth/${route}/route.ts`), /product: (config\.)?spaceProductKey/, route);
+  }
+  assert.doesNotMatch(read("ai/assistant/page.tsx"), /groq|openai/i);
+});
+
+test("the reset password page is public, checks its request and passes only a well-formed token on", () => {
+  const read = (path) => readFileSync(new URL(`../src/${path}`, import.meta.url), "utf8");
+  assert.match(read("middleware.ts"), /"\/reset-password"/);
+  assert.match(read("middleware.ts"), /"\/api\/auth\/reset-password"/);
+  const route = read("app/api/auth/reset-password/route.ts");
+  for (const guard of [/isSameOriginMutation/, /isValidCsrfToken/, /checkRateLimit/, /RESET_TOKEN\.test/]) assert.match(route, guard);
+  assert.doesNotMatch(route, /console\.[a-z]+\([^)]*(token|password)\b(?!\])/);
+});
+
+test("the form embed code points at an address that other websites can load", () => {
+  const read = (path) => readFileSync(new URL(`../${path}`, import.meta.url), "utf8");
+  assert.match(read("src/app/api/forms/route.ts"), /\/forms\/\$\{created\.id\}\.js/);
+  assert.match(read("next.config.ts"), /source: "\/forms\/:id\.js", destination: "\/api\/forms\/:id\/embed"/);
+  assert.match(read("next.config.ts"), /EMBEDDABLE = \["\/forms\/:id\.js"/);
+  assert.match(read("src/middleware.ts"), /\\\/forms\\\/\[\^\/\]\+\\\.js\$/);
 });

@@ -1,8 +1,10 @@
 import { withApiGuard } from "@/lib/api-guard";
 import { NextRequest, NextResponse } from "next/server";
 import { db } from "@/db";
-import { activities, companies, contacts, deals } from "@/db/schema";
+import { activities, companies, contacts, deals, users } from "@/db/schema";
 import { and, desc, eq } from "drizzle-orm";
+import { EMAIL_NOT_CONFIGURED, isEmailConfigured, pausedResponse, resolveSender, sendCustomerEmail } from "@/lib/mailer";
+import { PlanLimitError } from "@/lib/plan-rules";
 
 const ACTIVITY_TYPES = new Set(["call", "email", "meeting", "note", "task", "sms", "whatsapp"]);
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
@@ -118,12 +120,12 @@ async function POSTHandler(request: NextRequest) {
     const type = typeof body.type === "string" ? body.type : "";
     const subject = typeof body.subject === "string" ? body.subject.trim() : "";
     const content = typeof body.body === "string" ? body.body.trim() : "";
-    const sendEmail = body.sendEmail === true;
+    const deliver = body.sendEmail === true;
 
     if (!ACTIVITY_TYPES.has(type)) return NextResponse.json({ error: "Invalid activity type" }, { status: 400 });
     if (!subject || subject.length > 300) return NextResponse.json({ error: "Subject is required and must be 300 characters or fewer" }, { status: 400 });
     if (content.length > 100_000) return NextResponse.json({ error: "Body is too long" }, { status: 400 });
-    if (sendEmail && type !== "email") return NextResponse.json({ error: "Only email activities can be delivered" }, { status: 400 });
+    if (deliver && type !== "email") return NextResponse.json({ error: "Only email activities can be delivered" }, { status: 400 });
 
     const contactId = asOptionalUuid(body.contactId);
     const companyId = asOptionalUuid(body.companyId);
@@ -141,14 +143,12 @@ async function POSTHandler(request: NextRequest) {
     let deliveryMetadata: Record<string, unknown> = {
       direction: "outbound",
       readBy: [userId],
-      delivery: sendEmail ? "sent" : "logged",
+      delivery: deliver ? "sent" : "logged",
     };
 
-    if (sendEmail) {
+    if (deliver) {
       if (!contactId) return NextResponse.json({ error: "A contact is required to send email" }, { status: 400 });
-      if (!process.env.RESEND_API_KEY) {
-        return NextResponse.json({ error: "Email delivery is not configured" }, { status: 503 });
-      }
+      if (!isEmailConfigured()) return NextResponse.json({ error: EMAIL_NOT_CONFIGURED }, { status: 503 });
 
       const [contact] = await db
         .select({ firstName: contacts.firstName, lastName: contacts.lastName, email: contacts.email })
@@ -158,17 +158,17 @@ async function POSTHandler(request: NextRequest) {
 
       if (!contact?.email) return NextResponse.json({ error: "The selected contact has no email address" }, { status: 400 });
 
-      const { Resend } = await import("resend");
-      const resend = new Resend(process.env.RESEND_API_KEY);
+      const [author] = await db.select({ name: users.name, email: users.email }).from(users).where(eq(users.id, userId)).limit(1);
+      const sender = await resolveSender(orgId, { fromName: author?.name, fromEmail: author?.email });
       const recipientName = `${contact.firstName}${contact.lastName ? ` ${contact.lastName}` : ""}`;
-      const result = await resend.emails.send({
-        from: process.env.EMAIL_FROM ?? "NxtGen Convergence <noreply@nxtgen-stack.com>",
+      const result = await sendCustomerEmail(orgId, {
+        from: sender.from,
+        ...(sender.replyTo ? { replyTo: sender.replyTo } : {}),
         to: contact.email,
         subject,
         html: `<!DOCTYPE html><html><body style="margin:0;background:#0a0f1e"><div style="font-family:Inter,Arial,sans-serif;max-width:600px;margin:0 auto;padding:40px 24px;color:#e2e8f0"><p style="color:#94a3b8;margin-bottom:16px">Hi ${escapeHtml(recipientName)},</p><div style="color:#cbd5e1;line-height:1.7;white-space:pre-wrap">${escapeHtml(content)}</div></div></body></html>`,
       });
-      if (result.error) throw new Error(result.error.message || "Email provider rejected the message");
-      deliveryMetadata = { ...deliveryMetadata, provider: "resend", providerMessageId: result.data?.id ?? null };
+      deliveryMetadata = { ...deliveryMetadata, provider: "ses", providerMessageId: result.id };
     }
 
     const suppliedMetadata = body.metadata && typeof body.metadata === "object" && !Array.isArray(body.metadata)
@@ -198,6 +198,7 @@ async function POSTHandler(request: NextRequest) {
 
     return NextResponse.json({ data: activity }, { status: 201 });
   } catch (error) {
+    if (error instanceof PlanLimitError) throw error;
     const message = error instanceof Error ? error.message : "Failed to create activity";
     const isClientError = /invalid|not found|required|must be|too long/i.test(message);
     console.error("POST /api/activities failed", error);

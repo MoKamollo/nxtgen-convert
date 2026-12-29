@@ -3,6 +3,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { db } from "@/db";
 import { campaigns } from "@/db/schema";
 import { and, eq } from "drizzle-orm";
+import { cancelWaitingEmails } from "@/lib/campaign-send";
 
 async function PATCHHandler(request: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   const orgId = request.headers.get("x-tenant-id");
@@ -30,6 +31,7 @@ async function PATCHHandler(request: NextRequest, { params }: { params: Promise<
       .returning();
 
     if (!updated) return NextResponse.json({ error: "Not found" }, { status: 404 });
+    if (allowed.status) await cancelWaitingEmails(orgId, id);
     return NextResponse.json({ data: updated });
   } catch {
     return NextResponse.json({ error: "Failed to update campaign" }, { status: 500 });

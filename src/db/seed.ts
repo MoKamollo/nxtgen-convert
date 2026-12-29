@@ -19,8 +19,8 @@ async function seed() {
     slug: "nxtgen-demo",
     industry: "Technology",
     size: "11-50",
-    plan: "professional",
-    website: "https://nxtgen-stack.com",
+    planKey: "growth",
+    website: "https://example.com",
   }).returning();
   console.log("✓ Organization created:", org.id);
 

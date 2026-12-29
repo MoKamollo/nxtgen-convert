@@ -4,6 +4,12 @@ import { resolve } from "node:path";
 import pg from "pg";
 
 const apply = process.argv.includes("--apply");
+// Preview builds can share a database with production, so they never migrate it unless told to.
+const vercelEnv = process.env.VERCEL_ENV;
+if (apply && vercelEnv && vercelEnv !== "production" && process.env.MIGRATE_PREVIEW_DATABASE !== "true") {
+  console.log(`Skipping migrations for the ${vercelEnv} build.`);
+  process.exit(0);
+}
 const connectionString = process.env.DATABASE_URL;
 if (!connectionString) throw new Error("DATABASE_URL is required");
 const directory = resolve(process.cwd(), "drizzle");

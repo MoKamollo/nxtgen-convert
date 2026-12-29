@@ -9,7 +9,7 @@
     "typecheck": "tsc --noEmit",
     "db:push": "drizzle-kit push --config=drizzle.config.ts",
     "db:studio": "drizzle-kit studio --config=drizzle.config.ts",
-    "test": "node --experimental-strip-types --test tests/foundation.test.ts tests/migrations.test.mjs tests/security-static.test.mjs",
+    "test": "node --experimental-strip-types --test tests/foundation.test.ts tests/launch.test.ts tests/ses.test.ts tests/migrations.test.mjs tests/security-static.test.mjs",
     "secrets:migrate:dry": "node scripts/migrate-legacy-secrets.mjs",
     "secrets:migrate": "node scripts/migrate-legacy-secrets.mjs --apply",
     "test:security": "node --test tests/security-static.test.mjs",
@@ -22,11 +22,11 @@
     "typecheck:tests": "tsc --noEmit -p tsconfig.tests.json"
   },
   "dependencies": {
+    "@aws-sdk/client-sesv2": "^3.1197.0",
     "clsx": "^2.1.1",
     "drizzle-orm": "0.45.2",
-    "groq-sdk": "^1.3.0",
     "lucide-react": "^1.23.0",
-    "next": "16.2.11",
+    "next": "16.5.3",
     "pg": "8.20.0",
     "react": "19.2.6",
     "react-dom": "19.2.6",
@@ -42,13 +42,13 @@
     "@types/react-dom": "19.2.3",
     "drizzle-kit": "0.31.10",
     "eslint": "9.39.4",
-    "eslint-config-next": "16.2.11",
-    "postcss": "8.5.8",
+    "eslint-config-next": "16.5.3",
+    "postcss": "^8.5.35",
     "tailwindcss": "4.1.17",
     "typescript": "5.9.3"
   },
   "type": "module",
   "overrides": {
-    "sharp": "0.35.3"
+    "sharp": "0.35.6"
   }
 }

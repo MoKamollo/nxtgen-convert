@@ -78,6 +78,7 @@ async function POSTHandler(request: NextRequest) {
     const orgId = request.headers.get("x-tenant-id");
     if (!orgId) return NextResponse.json({ error: "Not authenticated" }, { status: 401 });
     const body = await request.json();
+    if (!String(body.name ?? "").trim()) return NextResponse.json({ error: "Deal name is required" }, { status: 400 });
     const [deal] = await db.insert(deals).values({
       organizationId: orgId,
       name: body.name,

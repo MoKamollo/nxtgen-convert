@@ -20,6 +20,7 @@ async function POSTHandler(request: NextRequest) {
   if (!orgId) return NextResponse.json({ error: "Not authenticated" }, { status: 401 });
   try {
     const body = await request.json();
+    if (!String(body.name ?? "").trim()) return NextResponse.json({ error: "Product name is required" }, { status: 400 });
     const [product] = await db.insert(products).values({
       organizationId: orgId,
       name: body.name,

@@ -4,7 +4,7 @@ import { ConfirmAction } from "@/components/modules/ModulePrimitives";
 import { Card } from "@/components/ui/Card";
 import { Button } from "@/components/ui/Button";
 import { timeAgo, cn } from "@/lib/utils";
-import { apiFetch, apiUrl } from "@/lib/org";
+import { apiChange, apiFetch, apiUrl } from "@/lib/org";
 import { Plus, Mail, Phone, Calendar, FileText, MessageSquare, Clock, CheckCircle, X, Loader2, Activity } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 
@@ -45,8 +45,8 @@ export default function ActivitiesPage() {
   const countByType = (t: string) => activities.filter(a => a.type === t).length;
 
   const handleDelete = async (id: string) => {
+    if (!(await apiChange(`/api/activities/${id}`, "DELETE"))) return;
     setActivities(prev => prev.filter(a => a.id !== id));
-    await apiFetch(apiUrl(`/api/activities/${id}`), { method: "DELETE" });
   };
 
   const handleCreate = async (e: React.FormEvent) => {

@@ -18,6 +18,7 @@ async function GETHandler(request: NextRequest) {
 async function POSTHandler(request: NextRequest) {
   try {
     const body = await request.json();
+    if (!String(body.title ?? "").trim()) return NextResponse.json({ error: "Task title is required" }, { status: 400 });
     const orgId = request.headers.get("x-tenant-id");
     if (!orgId) return NextResponse.json({ error: "Not authenticated" }, { status: 401 });
     const [task] = await db.insert(tasks).values({

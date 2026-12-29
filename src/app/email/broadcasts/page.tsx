@@ -16,6 +16,8 @@ import {
   textareaClass,
   Toast,
 } from "@/components/modules/ModulePrimitives";
+import { DeliveryLog } from "@/components/email/DeliveryLog";
+import { SenderFields, SendingNotice, useSenderOptions } from "@/components/email/SenderFields";
 import { Button } from "@/components/ui/Button";
 import { apiFetch, apiUrl } from "@/lib/org";
 import {
@@ -169,6 +171,9 @@ function BroadcastsPageInner() {
   const [saving, setSaving] = useState(false);
   const [testing, setTesting] = useState(false);
   const [toast, setToast] = useState("");
+  const [consentConfirmed, setConsentConfirmed] = useState(false);
+  const [logFor, setLogFor] = useState<Broadcast | null>(null);
+  const senders = useSenderOptions();
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -188,6 +193,16 @@ function BroadcastsPageInner() {
   useEffect(() => {
     void Promise.resolve().then(load);
   }, [load]);
+
+  // Large broadcasts go out in the background, so the numbers follow while the page is open.
+  const sending = items.some((item) => item.status === "sending");
+  useEffect(() => {
+    if (!sending) return;
+    const timer = window.setInterval(() => {
+      apiFetch(apiUrl("/api/broadcasts")).then(async (response) => { if (response.ok) setItems((await response.json()).data ?? []); }).catch(() => undefined);
+    }, 10_000);
+    return () => window.clearInterval(timer);
+  }, [sending]);
 
   useEffect(() => {
     if (!toast) return;
@@ -225,14 +240,15 @@ function BroadcastsPageInner() {
     setForm(INITIAL_FORM);
     setUploadedRecipients([]);
     setUploadedFile("");
+    setConsentConfirmed(false);
     setModalError("");
   }
 
   function validateStep() {
     setModalError("");
     if (step === 1) {
-      if (!form.fromName.trim() || !form.fromEmail.trim() || !form.subject.trim() || !form.content.trim()) {
-        setModalError("Complete the sender, subject, and content fields");
+      if (!form.subject.trim() || !form.content.trim()) {
+        setModalError("Complete the subject and content fields");
         return false;
       }
     }
@@ -243,6 +259,10 @@ function BroadcastsPageInner() {
       }
       if (form.audience === "upload" && uploadedRecipients.length === 0) {
         setModalError("Upload a CSV with at least one valid recipient");
+        return false;
+      }
+      if (form.audience === "upload" && !consentConfirmed) {
+        setModalError("Confirm that everyone on this list agreed to receive your emails");
         return false;
       }
     }
@@ -303,6 +323,7 @@ function BroadcastsPageInner() {
           ...form,
           audienceFilters,
           uploadedRecipients,
+          uploadConsentConfirmed: consentConfirmed,
           scheduledAt:
             form.scheduleMode === "schedule" ? new Date(form.scheduledAt).toISOString() : null,
         }),
@@ -311,7 +332,9 @@ function BroadcastsPageInner() {
       if (!response.ok) throw new Error(payload.error);
       const successMessage =
         form.scheduleMode === "send_now"
-          ? `Broadcast sent to ${Number(payload.delivery?.sent ?? 0)} recipients`
+          ? Number(payload.delivery?.remaining ?? 0) > 0
+            ? `Sending now: ${Number(payload.delivery.sent)} sent, ${Number(payload.delivery.remaining)} to go`
+            : `Broadcast sent to ${Number(payload.delivery?.sent ?? 0)} recipients`
           : form.scheduleMode === "schedule"
             ? "Broadcast scheduled"
             : "Broadcast saved as draft";
@@ -332,11 +355,11 @@ function BroadcastsPageInner() {
       const response = await apiFetch(apiUrl("/api/broadcasts/test"), {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ subject: form.subject, content: form.content }),
+        body: JSON.stringify({ subject: form.subject, content: form.content, fromName: form.fromName, fromEmail: form.fromEmail }),
       });
       const payload = await response.json();
       if (!response.ok) throw new Error(payload.error ?? "Test failed");
-      setToast("Test email sent");
+      setToast(`Test email sent to ${payload.sentTo}`);
     } catch (testError) {
       setModalError(testError instanceof Error ? testError.message : "Test failed");
     } finally {
@@ -363,6 +386,7 @@ function BroadcastsPageInner() {
             </Button>
           }
         />
+        <SendingNotice options={senders} />
         <StatGrid
           stats={[
             { label: "Total Sent", value: totals.sent, icon: Send },
@@ -386,7 +410,7 @@ function BroadcastsPageInner() {
             },
           ]}
         />
-        <div className="flex gap-3">
+        <div className="flex flex-wrap gap-3">
           <SearchField value={search} onChange={setSearch} placeholder="Search broadcasts..." />
           <FilterTabs
             value={tab}
@@ -395,6 +419,7 @@ function BroadcastsPageInner() {
               { value: "all", label: "All" },
               { value: "draft", label: "Drafts" },
               { value: "scheduled", label: "Scheduled" },
+              { value: "sending", label: "Sending" },
               { value: "sent", label: "Sent" },
             ]}
           />
@@ -418,7 +443,7 @@ function BroadcastsPageInner() {
             <table className="w-full text-xs">
               <thead className="sticky top-0 z-10 bg-surface-900">
                 <tr className="border-b border-surface-800 text-left text-[10px] uppercase text-surface-500">
-                  {["Subject", "Status", "Audience", "Sent", "Open Rate", "Click Rate"].map(
+                  {["Subject", "Status", "Audience", "Sent", "Open Rate", "Click Rate", ""].map(
                     (heading) => (
                       <th key={heading} className="px-4 py-3">
                         {heading}
@@ -435,7 +460,7 @@ function BroadcastsPageInner() {
                       <td className="px-4 py-3">
                         <p className="font-semibold text-surface-100">{item.subject || item.name}</p>
                         <p className="text-[10px] text-surface-500">
-                          {item.fromName} &lt;{item.fromEmail}&gt;
+                          {item.fromEmail ? `${item.fromName ?? ""} <${item.fromEmail}>`.trim() : item.fromName || "Default sender"}
                         </p>
                       </td>
                       <td className="px-4 py-3">
@@ -450,6 +475,9 @@ function BroadcastsPageInner() {
                       </td>
                       <td className="px-4 py-3 text-violet-400">
                         {rate(Number(stats.clicked ?? 0), Number(stats.opened ?? 0))}
+                      </td>
+                      <td className="px-4 py-3 text-right">
+                        {item.status !== "draft" && <Button size="xs" variant="outline" onClick={() => setLogFor(item)}>Delivery log</Button>}
                       </td>
                     </tr>
                   );
@@ -470,25 +498,7 @@ function BroadcastsPageInner() {
 
           {step === 1 && (
             <>
-              <div className="grid grid-cols-2 gap-4">
-                <Field label="From Name">
-                  <input
-                    required
-                    value={form.fromName}
-                    onChange={(event) => setForm((value) => ({ ...value, fromName: event.target.value }))}
-                    className={inputClass}
-                  />
-                </Field>
-                <Field label="From Email">
-                  <input
-                    required
-                    type="email"
-                    value={form.fromEmail}
-                    onChange={(event) => setForm((value) => ({ ...value, fromEmail: event.target.value }))}
-                    className={inputClass}
-                  />
-                </Field>
-              </div>
+              <SenderFields options={senders} fromName={form.fromName} fromEmail={form.fromEmail} onChange={(sender) => setForm((value) => ({ ...value, ...sender }))} />
               <Field label="Subject">
                 <input
                   required
@@ -586,13 +596,19 @@ function BroadcastsPageInner() {
                   </label>
                 </Field>
               )}
+              {form.audience === "upload" && (
+                <label className="flex cursor-pointer items-start gap-3 text-xs leading-5 text-surface-300">
+                  <input type="checkbox" checked={consentConfirmed} onChange={(event) => setConsentConfirmed(event.target.checked)} className="mt-0.5 h-4 w-4 shrink-0 accent-brand-500" />
+                  I confirm that everyone on this list agreed to receive my emails.
+                </label>
+              )}
               {uploadedRecipients.length > 0 && (
                 <div className="rounded-xl border border-emerald-500/20 bg-emerald-500/10 p-4 text-xs text-emerald-300">
                   {uploadedRecipients.length.toLocaleString()} valid recipients loaded. Duplicate and invalid emails were removed.
                 </div>
               )}
               <div className="rounded-xl border border-surface-700 bg-surface-800/50 p-4 text-xs text-surface-400">
-                Contacts tagged as unsubscribed are always excluded. Uploaded recipients are deduplicated before sending.
+                Only contacts who agreed to your emails are included. Anyone who unsubscribed is always left out. Uploaded recipients are deduplicated before sending.
               </div>
             </>
           )}
@@ -636,7 +652,7 @@ function BroadcastsPageInner() {
               <div className="rounded-xl border border-surface-700 p-4">
                 <p className="text-sm font-semibold text-surface-100">{form.subject}</p>
                 <p className="mt-1 text-xs text-surface-500">
-                  From {form.fromName} ·{" "}
+                  From {form.fromName || senders?.workspaceName || "your workspace"} ·{" "}
                   {form.audience === "all"
                     ? "All contacts"
                     : form.audience === "upload"
@@ -677,6 +693,7 @@ function BroadcastsPageInner() {
           </div>
         </form>
       </Modal>
+      {logFor && <DeliveryLog campaign={{ id: logFor.id, name: logFor.subject || logFor.name }} onClose={() => setLogFor(null)} />}
       {toast && <Toast message={toast} />}
     </AppLayout>
   );

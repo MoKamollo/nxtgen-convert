@@ -13,18 +13,17 @@ import {
   Toast,
 } from "@/components/modules/ModulePrimitives";
 import { apiFetch, apiUrl } from "@/lib/org";
-import { ArrowRight, Clock3, Eye, Library, Plus, Workflow } from "lucide-react";
+import { ArrowRight, Eye, Library, Plus, Workflow } from "lucide-react";
 import { useCallback, useEffect, useMemo, useState } from "react";
-type Step = { type: string; action: string; delay?: string };
+type Step = { type: string; config?: { subject?: string; amount?: number; unit?: string } };
 type Template = {
   id: string;
   name: string;
   description: string;
   category: string;
-  estimatedTime: string;
   trigger: { event: string };
   steps: Step[];
-  tags: string[];
+  tags?: string[];
 };
 
 async function fetchAutomationTemplates(): Promise<Template[]> {
@@ -81,7 +80,7 @@ export default function Templates() {
       data.filter(
         (t) =>
           (tab === "all" || t.category === tab) &&
-          `${t.name} ${t.description} ${t.tags.join(" ")}`
+          `${t.name} ${t.description} ${(t.tags ?? []).join(" ")}`
             .toLowerCase()
             .includes(search.toLowerCase()),
       ),
@@ -173,10 +172,6 @@ export default function Templates() {
                         <Plus size={11} />
                         {t.steps.length} steps
                       </span>
-                      <span className="flex items-center gap-1">
-                        <Clock3 size={11} />
-                        {t.estimatedTime}
-                      </span>
                     </div>
                     <div className="mt-4 flex gap-2 border-t border-surface-800 pt-4">
                       <Button
@@ -229,11 +224,10 @@ export default function Templates() {
                     </span>
                     <div>
                       <p className="text-xs font-semibold capitalize text-surface-200">
-                        {s.action.replace(/_/g, " ")}
+                        {s.type.replace(/_/g, " ")}
                       </p>
                       <p className="text-[10px] text-surface-500">
-                        {s.type}
-                        {s.delay ? ` · ${s.delay}` : ""}
+                        {s.type === "wait" ? `${s.config?.amount ?? ""} ${s.config?.unit ?? ""}`.trim() : s.config?.subject}
                       </p>
                     </div>
                   </div>

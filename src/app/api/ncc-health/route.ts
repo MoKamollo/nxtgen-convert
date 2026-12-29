@@ -11,6 +11,8 @@ import {
   subscriptions,
 } from "@/db/schema";
 import { count, max, eq, sql } from "drizzle-orm";
+import { checkoutIsOpen } from "@/lib/billing-client";
+import { isSesConfigured } from "@/lib/ses";
 
 const REPLAY_WINDOW_S = 60;
 
@@ -43,7 +45,9 @@ export async function GET(request: NextRequest) {
 
   // Provider presence — boolean only, key values never returned
   const email    = (process.env.RESEND_API_KEY   ?? "").length > 0;
+  const bulkEmail = isSesConfigured();
   const groq     = (process.env.GROQ_API_KEY     ?? "").length > 0;
+  const openai   = (process.env.OPENAI_API_KEY   ?? "").length > 0;
   const space    = (process.env.SPACE_SSO_SECRET  ?? "").length > 0;
   const spaceApi = (process.env.SPACE_API_SECRET  ?? "").length > 0;
   const brain    = (process.env.BRAIN_SERVICE_TOKEN ?? "").length > 0;
@@ -94,8 +98,10 @@ export async function GET(request: NextRequest) {
       version:         "1.0.0",
       database:        dbStatus,
       stripe:          "NOT_OPERATIONAL",
-      billing:         "NOT_OPERATIONAL",
+      billing:         checkoutIsOpen() ? "OPERATIONAL" : "NOT_OPERATIONAL",
       email,
+      bulk_email:      bulkEmail,
+      openai,
       groq,
       space,
       space_api:       spaceApi,

@@ -3,16 +3,16 @@ import { NextRequest, NextResponse } from "next/server";
 import { db } from "@/db";
 import { contacts, deals, tickets, workflows, campaigns } from "@/db/schema";
 import { eq } from "drizzle-orm";
-import Groq from "groq-sdk";
 import { fetchBrainContext } from "@/lib/brain";
+import { AI_NOT_SET_UP, aiConnection, completeChat } from "@/lib/ai";
+import { reserveUsage } from "@/lib/entitlements";
 
 async function POSTHandler(request: NextRequest) {
   const orgId = request.headers.get("x-tenant-id");
   if (!orgId) return NextResponse.json({ error: "Not authenticated" }, { status: 401 });
 
-  if (!process.env.GROQ_API_KEY) {
-    return NextResponse.json({ error: "AI assistant not configured — add GROQ_API_KEY to environment variables" }, { status: 503 });
-  }
+  const ai = aiConnection(orgId);
+  if (!ai) return NextResponse.json({ error: AI_NOT_SET_UP }, { status: 503 });
 
   const body = await request.json().catch(() => null) as { message?: unknown; history?: unknown } | null;
   const userMessage = typeof body?.message === "string" ? body.message.trim().slice(0, 4_000) : "";
@@ -27,6 +27,8 @@ async function POSTHandler(request: NextRequest) {
     : [];
 
   if (!userMessage) return NextResponse.json({ error: "Message required" }, { status: 400 });
+
+  const reservation = await reserveUsage(orgId, "ai_requests");
 
   // Fetch live CRM snapshot
   const [contactRows, dealRows, ticketRows, workflowRows, campaignRows] = await Promise.all([
@@ -82,23 +84,15 @@ RULES:
 - Never make up data outside what's in the snapshot above`;
 
   try {
-    const client = new Groq({ apiKey: process.env.GROQ_API_KEY });
-
-    const response = await client.chat.completions.create({
-      model: "llama-3.3-70b-versatile",
-      max_tokens: 1024,
-      messages: [
-        { role: "system", content: systemPrompt },
-        ...history,
-        { role: "user", content: userMessage },
-      ],
+    const reply = await completeChat(ai, {
+      maxTokens: 4_096,
+      messages: [{ role: "system", content: systemPrompt }, ...history, { role: "user", content: userMessage }],
     });
-
-    const reply = response.choices[0]?.message?.content ?? "";
     return NextResponse.json({ reply });
   } catch (err) {
-    console.error(err);
-    return NextResponse.json({ error: "AI request failed" }, { status: 500 });
+    await reservation.release();
+    console.error("[ai-chat]", err instanceof Error ? err.message : err);
+    return NextResponse.json({ error: "The AI could not answer. Please try again." }, { status: 502 });
   }
 }
 

@@ -1,4 +1,5 @@
 import { withApiGuard } from "@/lib/api-guard";
+import { invalidContactValue } from "@/lib/identity-values";
 import { NextRequest, NextResponse } from "next/server";
 import { db } from "@/db";
 import { contactLifecycleHistory, contacts } from "@/db/schema";
@@ -29,6 +30,9 @@ async function PATCHHandler(request: NextRequest, { params }: { params: Promise<
   const [current] = await db.select().from(contacts).where(and(eq(contacts.id, id), eq(contacts.organizationId, orgId), isNull(contacts.archivedAt))).limit(1);
   if (!current) return NextResponse.json({ error: "Contact not found" }, { status: 404 });
   if (body.status !== undefined && !VALID_STATUSES.has(String(body.status))) return NextResponse.json({ error: "Invalid status" }, { status: 400 });
+
+  const invalidValue = invalidContactValue(body);
+  if (invalidValue) return NextResponse.json({ error: invalidValue }, { status: 400 });
 
   let normalizedEmail = current.email;
   if (body.email !== undefined) {

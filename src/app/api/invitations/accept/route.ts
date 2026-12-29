@@ -3,6 +3,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { db } from "@/db";
 import { authSessions, organizationInvitations, organizationMemberships, organizations, users } from "@/db/schema";
 import { withApiGuard } from "@/lib/api-guard";
+import { assertSeatCapacity } from "@/lib/entitlements";
 import { hashSensitive } from "@/lib/request-security";
 import { cookieHeader, SESSION_TTL_SECONDS, signSession } from "@/lib/session";
 
@@ -21,6 +22,7 @@ async function POSTHandler(request: NextRequest) {
   if (!invitation) return NextResponse.json({ error: "Invitation is invalid, expired, revoked, or already used" }, { status: 410 });
   if (invitation.email.toLowerCase() !== user.email.toLowerCase()) return NextResponse.json({ error: "This invitation belongs to a different email address" }, { status: 403 });
 
+  await assertSeatCapacity(invitation.organizationId, { includePending: false });
   const payload = await db.transaction(async (tx) => {
     let [membership] = await tx.select().from(organizationMemberships).where(and(eq(organizationMemberships.organizationId, invitation.organizationId), eq(organizationMemberships.userId, user.id))).limit(1);
     if (membership && membership.status === "active") throw new Error("already_member");
@@ -41,7 +43,7 @@ async function POSTHandler(request: NextRequest) {
       userAuthVersion: user.authVersion,
       expiresAt: new Date(Date.now() + SESSION_TTL_SECONDS * 1000),
     }).returning();
-    return { sessionId: session.id, userId: user.id, membershipId: membership.id, membershipVersion: membership.version, userAuthVersion: user.authVersion, tenantId: org.id, email: user.email, name: user.name, role: membership.role, plan: org.plan ?? "starter" };
+    return { sessionId: session.id, userId: user.id, membershipId: membership.id, membershipVersion: membership.version, userAuthVersion: user.authVersion, tenantId: org.id, email: user.email, name: user.name, role: membership.role, plan: org.planKey ?? "" };
   }).catch((error) => {
     if (error instanceof Error && error.message === "already_member") return null;
     throw error;

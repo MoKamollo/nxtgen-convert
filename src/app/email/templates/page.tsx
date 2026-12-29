@@ -19,6 +19,7 @@ import {
 } from "@/components/modules/ModulePrimitives";
 import { Button } from "@/components/ui/Button";
 import { apiFetch, apiUrl } from "@/lib/org";
+import { cn } from "@/lib/utils";
 import { Copy, FileCode2, Layers, Mail, Pencil, Plus, Send } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useMemo, useState } from "react";
@@ -231,8 +232,8 @@ export default function EmailTemplatesPage() {
           ]}
         />
 
-        <div className="flex items-center justify-between gap-3">
-          <div className="flex min-w-0 flex-1 gap-3">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex min-w-0 flex-1 flex-wrap gap-3">
             <SearchField value={search} onChange={setSearch} placeholder="Search templates..." />
             <FilterTabs
               value={category}
@@ -248,7 +249,7 @@ export default function EmailTemplatesPage() {
           <select
             value={sort}
             onChange={(event) => setSort(event.target.value)}
-            className={`${inputClass} w-40`}
+            className={cn(inputClass, "w-40")}
           >
             <option value="updated">Recently updated</option>
             <option value="name">Name</option>

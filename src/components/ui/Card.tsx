@@ -67,12 +67,12 @@ export function MetricCard({
       hover
       className={cn("metric-card group", className)}
     >
-      <div className="flex items-start justify-between">
-        <div className="flex-1 min-w-0">
-          <p className="text-xs font-medium text-surface-500 uppercase tracking-wider truncate">
+      <div className="relative">
+        <div className="min-w-0">
+          <p className={cn("text-xs font-medium text-surface-500 uppercase tracking-wider", icon && "flex min-h-8 items-center pr-10 sm:min-h-10 sm:pr-12")}>
             {label}
           </p>
-          <p className="mt-2 text-2xl font-bold text-surface-50 tracking-tight">
+          <p className="mt-2 break-words text-xl font-bold tracking-tight text-surface-50 sm:text-2xl">
             {value}
           </p>
           {subValue && (
@@ -98,7 +98,7 @@ export function MetricCard({
         {icon && (
           <div
             className={cn(
-              "flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-surface-800/80 ring-1 ring-surface-700/50",
+              "absolute right-0 top-0 flex h-8 w-8 items-center justify-center rounded-xl bg-surface-800/80 sm:h-10 sm:w-10 ring-1 ring-surface-700/50",
               colorClass
             )}
           >

@@ -6,7 +6,7 @@ import { Button } from "@/components/ui/Button";
 import { Avatar } from "@/components/ui/Avatar";
 import { Card } from "@/components/ui/Card";
 import { formatCurrency, cn } from "@/lib/utils";
-import { apiFetch, apiUrl } from "@/lib/org";
+import { apiChange, apiFetch, apiUrl } from "@/lib/org";
 import {
   Plus, Search, TrendingUp, Calendar,
   Layers, BarChart3, X, Loader2, ChevronRight, Pencil,
@@ -113,8 +113,8 @@ function DealsPageInner() {
   };
 
   const handleDelete = async (id: string) => {
+    if (!(await apiChange(`/api/deals/${id}`, "DELETE"))) return;
     setAllDeals(prev => prev.filter(d => d.id !== id));
-    await apiFetch(apiUrl(`/api/deals/${id}`), { method: "DELETE" });
   };
 
   const filtered = allDeals.filter(d =>

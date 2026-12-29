@@ -2,6 +2,7 @@ import { randomUUID } from "crypto";
 import { and, eq, isNull, or, sql } from "drizzle-orm";
 import { db } from "@/db";
 import { authSessions, organizationMemberships, organizations, users } from "@/db/schema";
+import { claimTermsAcceptance } from "@/lib/terms-acceptance";
 import { hashSensitive } from "@/lib/request-security";
 import { SESSION_TTL_SECONDS, type SessionPayload } from "@/lib/session";
 import type { UserRole } from "@/lib/authz";
@@ -19,28 +20,22 @@ function mapRole(role: unknown): UserRole {
   }
 }
 
-function mapPlan(plan: unknown): "starter" | "professional" | "enterprise" | "unlimited" {
-  switch (String(plan ?? "").toLowerCase()) {
-    case "professional":
-    case "pro": return "professional";
-    case "enterprise": return "enterprise";
-    case "unlimited": return "unlimited";
-    default: return "starter";
-  }
-}
-
 function slugFor(externalTenantId: string): string {
   const base = externalTenantId.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 48) || "workspace";
   return `${base}-${randomUUID().slice(0, 8)}`;
 }
 
+/**
+ * The account service also returns a plan. It is left out on purpose: that field
+ * says Starter for everyone. New workspaces start on the column default (Free),
+ * and only billing or the owner changes a plan after that.
+ */
 export interface SpaceIdentity {
   externalUserId: string;
   externalTenantId: string;
   email: string;
   name: string;
   role: unknown;
-  plan: unknown;
 }
 
 export async function provisionAuthenticatedSession(
@@ -52,9 +47,8 @@ export async function provisionAuthenticatedSession(
   }
   const normalizedEmail = identity.email.trim().toLowerCase();
   const externalRole = mapRole(identity.role);
-  const plan = mapPlan(identity.plan);
 
-  return db.transaction(async (tx) => {
+  const payload = await db.transaction(async (tx) => {
     let [organization] = await tx.select().from(organizations)
       .where(eq(organizations.spaceTenantId, identity.externalTenantId)).limit(1);
     if (!organization && UUID_RE.test(identity.externalTenantId)) {
@@ -72,11 +66,13 @@ export async function provisionAuthenticatedSession(
         name: `${identity.name}'s Workspace`,
         slug: slugFor(identity.externalTenantId),
         spaceTenantId: identity.externalTenantId,
-        plan,
       }).returning();
       organizationCreated = true;
     } else {
-      await tx.update(organizations).set({ spaceTenantId: identity.externalTenantId, plan, updatedAt: new Date() }).where(eq(organizations.id, organization.id));
+      [organization] = await tx.update(organizations).set({
+        spaceTenantId: identity.externalTenantId,
+        updatedAt: new Date(),
+      }).where(eq(organizations.id, organization.id)).returning();
     }
 
     let [user] = await tx.select().from(users).where(eq(users.spaceUserId, identity.externalUserId)).limit(1);
@@ -118,7 +114,7 @@ export async function provisionAuthenticatedSession(
         status: "active",
       }).returning();
     }
-    if (membership.status !== "active") throw new Error("Convert membership is not active");
+    if (membership.status !== "active") throw new Error("Membership is not active");
 
     // Keep legacy columns synchronized while older modules are migrated to memberships.
     await tx.update(users).set({ organizationId: organization.id, role: membership.role, lastActiveAt: new Date() }).where(eq(users.id, user.id));
@@ -145,7 +141,10 @@ export async function provisionAuthenticatedSession(
       email: normalizedEmail,
       name: user.name,
       role: membership.role,
-      plan: organization.plan ?? plan,
+      plan: organization.planKey ?? "",
     };
   });
+  await claimTermsAcceptance(normalizedEmail, payload.userId)
+    .catch((error) => console.error("[auth-provisioning] terms acceptance not linked:", error));
+  return payload;
 }

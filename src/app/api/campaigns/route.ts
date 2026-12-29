@@ -3,6 +3,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { db } from "@/db";
 import { campaigns } from "@/db/schema";
 import { eq } from "drizzle-orm";
+import { EMAIL_PATTERN } from "@/lib/sender-address";
 
 async function GETHandler(request: NextRequest) {
   const orgId = request.headers.get("x-tenant-id");
@@ -20,10 +21,14 @@ async function POSTHandler(request: NextRequest) {
   if (!orgId) return NextResponse.json({ error: "Not authenticated" }, { status: 401 });
   try {
     const body = await request.json();
+    if (!String(body.name ?? "").trim()) return NextResponse.json({ error: "Campaign name is required" }, { status: 400 });
     const type = String(body.type ?? "email");
     if (type !== "email") {
       return NextResponse.json({ error: "Only the verified email delivery channel is currently operational" }, { status: 409 });
     }
+
+    const fromEmail = String(body.fromEmail ?? "").trim().toLowerCase();
+    if (fromEmail && !EMAIL_PATTERN.test(fromEmail)) return NextResponse.json({ error: "Enter a valid from email" }, { status: 400 });
 
     const [campaign] = await db
       .insert(campaigns)
@@ -34,7 +39,7 @@ async function POSTHandler(request: NextRequest) {
         status: "draft",
         subject: body.subject,
         fromName: body.fromName,
-        fromEmail: body.fromEmail,
+        fromEmail: fromEmail || null,
         content: body.content || {},
         settings: body.settings || {},
         stats: {

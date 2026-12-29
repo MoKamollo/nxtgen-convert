@@ -30,6 +30,7 @@ export const ADMINISTRATIVE_PREFIXES = [
   "/api/ai/scoring/model",
   "/api/audit",
   "/api/operations",
+  "/api/billing/checkout",
 ] as const;
 
 const MANAGER_PREFIXES = [

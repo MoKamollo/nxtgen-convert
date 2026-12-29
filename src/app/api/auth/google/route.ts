@@ -1,17 +1,16 @@
 import { randomBytes } from "crypto";
 import { NextRequest, NextResponse } from "next/server";
+import { googleRedirectUri } from "@/lib/google-oauth";
+import { readPlanChoice } from "@/lib/terms-acceptance";
 
-const APP_URL = process.env.NEXT_PUBLIC_APP_URL ?? "https://convert.nxtgen-stack.com";
-const REDIRECT_URI = process.env.GOOGLE_REDIRECT_URI ?? `${APP_URL}/api/auth/google/callback`;
-
-export function GET(request: NextRequest) {
+export async function GET(request: NextRequest) {
   const clientId = process.env.GOOGLE_CLIENT_ID;
   if (!clientId) return NextResponse.redirect(new URL("/login?error=google_unavailable", request.url));
 
   const state = randomBytes(32).toString("base64url");
   const params = new URLSearchParams({
     client_id: clientId,
-    redirect_uri: REDIRECT_URI,
+    redirect_uri: await googleRedirectUri(request.nextUrl.origin),
     response_type: "code",
     scope: "openid email profile",
     access_type: "online",
@@ -26,5 +25,12 @@ export function GET(request: NextRequest) {
     maxAge: 300,
     path: "/",
   });
+  // Carries the plan picked on the sales page across the Google round trip.
+  const choice = await readPlanChoice(request.nextUrl.searchParams.get("plan"), request.nextUrl.searchParams.get("billing_period"));
+  if (choice.planKey) {
+    response.cookies.set("oauth_plan", `${choice.planKey}.${choice.billingPeriod}`, {
+      httpOnly: true, secure: process.env.NODE_ENV === "production", sameSite: "lax", maxAge: 300, path: "/",
+    });
+  }
   return response;
 }

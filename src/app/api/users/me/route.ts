@@ -1,8 +1,16 @@
 import { and, eq } from "drizzle-orm";
-import { NextRequest, NextResponse } from "next/server";
+import { after, NextRequest, NextResponse } from "next/server";
 import { db } from "@/db";
 import { organizationMemberships, organizations, users } from "@/db/schema";
 import { withApiGuard } from "@/lib/api-guard";
+import { getPublicConfig } from "@/lib/app-config";
+import { getEntitlements } from "@/lib/entitlements";
+import { FEATURE_LABELS, planForFeature } from "@/lib/plan-rules";
+import { comparePlanInShadow } from "@/lib/plan-refresh";
+
+function isTimeZone(value: unknown): boolean {
+  try { return Boolean(new Intl.DateTimeFormat("en-US", { timeZone: String(value) })); } catch { return false; }
+}
 
 async function GETHandler(request: NextRequest) {
   const tenantId = request.headers.get("x-tenant-id")!;
@@ -10,7 +18,6 @@ async function GETHandler(request: NextRequest) {
   const [row] = await db.select({
     tenantId: organizations.id,
     organizationName: organizations.name,
-    plan: organizations.plan,
     role: organizationMemberships.role,
     membershipStatus: organizationMemberships.status,
     userId: users.id,
@@ -27,7 +34,12 @@ async function GETHandler(request: NextRequest) {
     .where(and(eq(organizationMemberships.organizationId, tenantId), eq(organizationMemberships.userId, userId)))
     .limit(1);
   if (!row) return NextResponse.json({ error: "User membership not found" }, { status: 404 });
-  return NextResponse.json({ tenantId, role: row.role, org: { id: row.tenantId, name: row.organizationName, plan: row.plan }, user: { id: row.userId, name: row.name, email: row.email, jobTitle: row.jobTitle, phone: row.phone, timezone: row.timezone, avatar: row.avatar, preferences: row.preferences } });
+  after(() => comparePlanInShadow(tenantId));
+  const [entitlements, app] = await Promise.all([getEntitlements(tenantId), getPublicConfig()]);
+  const lockedFeatures = Object.fromEntries(Object.keys(FEATURE_LABELS)
+    .filter((feature) => !entitlements.features.includes(feature))
+    .map((feature) => [feature, planForFeature(entitlements.plans, feature)?.name ?? null]));
+  return NextResponse.json({ tenantId, role: row.role, app, org: { id: row.tenantId, name: row.organizationName, plan: entitlements.planKey, planName: entitlements.planName, features: entitlements.features, lockedFeatures }, user: { id: row.userId, name: row.name, email: row.email, jobTitle: row.jobTitle, phone: row.phone, timezone: row.timezone, avatar: row.avatar, preferences: row.preferences } });
 }
 
 async function PATCHHandler(request: NextRequest) {
@@ -36,6 +48,7 @@ async function PATCHHandler(request: NextRequest) {
   const [current] = await db.select({ preferences: users.preferences }).from(users).where(eq(users.id, userId)).limit(1);
   if (!current) return NextResponse.json({ error: "User not found" }, { status: 404 });
   const updates: Record<string, unknown> = {};
+  if (body.timezone !== undefined && !isTimeZone(body.timezone)) return NextResponse.json({ error: "Choose a valid time zone" }, { status: 400 });
   for (const key of ["name", "jobTitle", "phone", "timezone"] as const) {
     if (body[key] !== undefined) updates[key] = String(body[key]).trim().slice(0, 120);
   }

@@ -55,6 +55,10 @@ export function verifyQStashRequest(signature: string | null, rawBody: string, u
   throw lastError instanceof Error ? lastError : new Error("Invalid QStash request");
 }
 
+export function isQStashConfigured(): boolean {
+  return Boolean(process.env.QSTASH_TOKEN && process.env.QSTASH_CURRENT_SIGNING_KEY && process.env.QSTASH_NEXT_SIGNING_KEY);
+}
+
 export async function publishQStashMessage(options: {
   destination: string;
   body: unknown;
@@ -67,7 +71,7 @@ export async function publishQStashMessage(options: {
   }
 
   const response = await fetch(
-    `https://qstash.upstash.io/v2/publish/${encodeURIComponent(options.destination)}`,
+    `${process.env.QSTASH_URL?.replace(/\/+$/, "") || "https://qstash.upstash.io"}/v2/publish/${encodeURIComponent(options.destination)}`,
     {
       method: "POST",
       headers: {

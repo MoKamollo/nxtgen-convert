@@ -4,6 +4,7 @@ import { CampaignSendError, sendCampaign } from "@/lib/campaign-send";
 import { verifyQStashRequest } from "@/lib/qstash";
 
 export const runtime = "nodejs";
+export const maxDuration = 300;
 
 export async function POST(
   request: NextRequest,
@@ -18,7 +19,7 @@ export async function POST(
       return NextResponse.json({ error: "Missing organization" }, { status: 400 });
     }
     const { id } = await params;
-    return NextResponse.json(await withTenantDatabase(organizationId, () => sendCampaign(organizationId, id)));
+    return NextResponse.json(await withTenantDatabase(organizationId, () => sendCampaign(organizationId, id, { background: true })));
   } catch (error) {
     console.error("[broadcast-dispatch]", error);
     const status = error instanceof CampaignSendError ? error.status : 401;

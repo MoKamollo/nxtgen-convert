@@ -39,3 +39,10 @@ export function identityHint(type: IdentityType, normalizedValue: string): strin
   if (type === "phone") return `***${normalizedValue.replace(/\D/g, "").slice(-4)}`;
   return `${normalizedValue.slice(0, 4)}***`;
 }
+
+/** What to tell someone who typed an email or phone number that cannot be saved; null when both are fine. */
+export function invalidContactValue(body: { email?: unknown; phone?: unknown }): string | null {
+  try { if (body.email) normalizeIdentity("email", String(body.email)); } catch { return "Enter a valid email address"; }
+  try { if (body.phone) normalizeIdentity("phone", String(body.phone)); } catch { return "Enter a valid phone number with 7 to 15 digits"; }
+  return null;
+}

@@ -37,7 +37,6 @@ export async function GET(request: NextRequest) {
       email: String(identity.email ?? ""),
       name: String(identity.name ?? identity.email ?? ""),
       role: identity.role,
-      plan: identity.plan,
     }, { ip: clientIp(request), userAgent: request.headers.get("user-agent") ?? "unknown" });
     const sessionToken = await signSession(payload);
     const response = NextResponse.redirect(new URL("/dashboard", request.url));

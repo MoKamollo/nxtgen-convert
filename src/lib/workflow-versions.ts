@@ -2,6 +2,8 @@ import { createHash } from "crypto";
 import { and, desc, eq, lt } from "drizzle-orm";
 import { db } from "@/db";
 import { workflowActiveVersions, workflowVersions, workflows } from "@/db/schema";
+import { assertFeature } from "@/lib/entitlements";
+import { needsJourneyOrchestration } from "@/lib/plan-rules";
 import { validateWorkflowDefinition } from "@/lib/workflow-validation";
 
 export type WorkflowDefinition = ReturnType<typeof validateWorkflowDefinition>;
@@ -10,12 +12,18 @@ export function workflowDefinitionChecksum(definition: WorkflowDefinition): stri
   return createHash("sha256").update(JSON.stringify(definition)).digest("hex");
 }
 
+/** Branching, experiments and goals belong to the journey orchestration feature. */
+async function assertJourneyAccess(organizationId: string, steps: Array<{ type: string }>) {
+  if (needsJourneyOrchestration(steps)) await assertFeature(organizationId, "journey_orchestration");
+}
+
 export async function createDraftWorkflowVersion(input: {
   organizationId: string;
   workflowId: string;
   definition: WorkflowDefinition;
   createdById?: string | null;
 }) {
+  await assertJourneyAccess(input.organizationId, input.definition.steps);
   const checksum = workflowDefinitionChecksum(input.definition);
   const [existing] = await db.select().from(workflowVersions).where(and(
     eq(workflowVersions.organizationId, input.organizationId),

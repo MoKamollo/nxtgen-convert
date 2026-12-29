@@ -28,6 +28,7 @@ async function POSTHandler(request: NextRequest) {
   if (!orgId) return NextResponse.json({ error: "Not authenticated" }, { status: 401 });
   try {
     const body = await request.json();
+    if (!String(body.subject ?? "").trim()) return NextResponse.json({ error: "Subject is required" }, { status: 400 });
     const existingTickets = await db.select({ id: tickets.id }).from(tickets).where(eq(tickets.organizationId, orgId));
     const ticketNumber = `TKT-${1000 + existingTickets.length + 1}`;
     const [ticket] = await db.insert(tickets).values({
