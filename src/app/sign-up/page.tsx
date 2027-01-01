@@ -26,7 +26,7 @@ export default async function SignUpPage({ searchParams }: { searchParams: Promi
           plan && price !== null && (
             <div className="auth-plan">
               <span>{plan.name} plan</span>
-              <strong>{price === 0 ? "Free" : <>{new Intl.NumberFormat("en-US", { style: "currency", currency: plan.currency, minimumFractionDigits: Number.isInteger(price) ? 0 : 2 }).format(price)} a {choice.billingPeriod === "yearly" ? "year" : "month"}</>}</strong>
+              <strong>{price === 0 ? "Free" : <>{new Intl.NumberFormat("en-US", { style: "currency", currency: plan.currency, maximumFractionDigits: 0 }).format(price)} a {choice.billingPeriod === "yearly" ? "year" : "month"}</>}</strong>
               <ul>{plan.highlights.map((line) => <li key={line}>{line}</li>)}</ul>
               {price > 0 && config.refundUrl && <p>{Number(config.refundDays) ? `${Number(config.refundDays)} day refund window. ` : ""}<a href={config.refundUrl} target="_blank" rel="noopener noreferrer">Refund and Cancellation Policy</a></p>}
             </div>

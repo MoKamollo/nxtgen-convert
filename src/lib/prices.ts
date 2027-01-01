@@ -12,17 +12,25 @@ export type ListPrice = {
   currency: string;
   monthlyPriceCents: number | null;
   yearlyPriceCents: number | null;
+  /** The list's own whole-dollar monthly figure for yearly billing. Never worked out here. */
+  yearlyPerMonthCents: number | null;
+  /** The active yearly discount for this plan, in percent. Null when there is none or it is switched off. */
+  yearlySavingPercent: number | null;
   paddle: Record<PaddleEnvironment, { monthly: string; yearly: string }>;
 };
 export type PriceList = Map<string, ListPrice>;
 
 const record = (value: unknown): Record<string, unknown> => value && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : {};
 const text = (value: unknown) => typeof value === "string" ? value.trim() : "";
-const cents = (value: unknown) => typeof value === "number" && Number.isFinite(value) && value >= 0 ? Math.round(value * 100) : null;
+/** Prices are whole dollars. Anything else is not a price we can show or charge. */
+const cents = (value: unknown) => typeof value === "number" && Number.isInteger(value) && value >= 0 ? value * 100 : null;
 
 export function readPriceList(body: unknown): PriceList | null {
-  const plans = record(record(record(body).apps)[PRICE_APP]).plans;
+  const app = record(record(record(body).apps)[PRICE_APP]);
+  const plans = app.plans;
   if (!Array.isArray(plans)) return null;
+  const yearlyDiscounts = (Array.isArray(app.discounts) ? app.discounts : []).map(record)
+    .filter((row) => row.active === true && row.kind === "yearly" && row.type === "percent" && typeof row.value === "number" && row.value > 0);
   const list: PriceList = new Map();
   for (const item of plans) {
     const plan = record(item), code = text(plan.code), currency = text(plan.currency);
@@ -34,6 +42,8 @@ export function readPriceList(body: unknown): PriceList | null {
       // A custom price is agreed with sales, so its "from" figure is never shown as a price.
       monthlyPriceCents: plan.custom === true ? null : cents(plan.monthly),
       yearlyPriceCents: plan.custom === true ? null : cents(plan.yearly),
+      yearlyPerMonthCents: plan.custom === true ? null : cents(plan.yearly_per_month),
+      yearlySavingPercent: plan.custom === true || !cents(plan.yearly) ? null : yearlyDiscounts.find((row) => Array.isArray(row.applies_to) && (row.applies_to.includes("all") || row.applies_to.includes(code)))?.value as number | undefined ?? null,
       paddle: { live: ids("live"), sandbox: ids("sandbox") },
     });
   }

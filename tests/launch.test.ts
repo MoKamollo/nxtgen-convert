@@ -23,8 +23,9 @@ import { chooseSender, formatSender, normalizeDomain, parseSender } from "../src
 process.env.IDENTITY_HASHING_SECRET = "identity-secret-longer-than-thirty-two-characters";
 
 /** The shape of the Command Center price list. */
-const listed = (code: string, monthly: number | null, yearly: number | null, custom = false) => ({ code, currency: "USD", monthly, yearly, custom, paddle: { live: { monthly: code === "starter" ? "pri_m" : "", yearly: "" }, sandbox: { monthly: "", yearly: "" } } });
-const PRICES = { apps: { convergence: { plans: [listed("free", 0, 0), listed("starter", 49, 470.4), listed("growth", 199, 1910.4), listed("agency", 949, 9110.4), listed("enterprise", 3999, null, true)] } } };
+const listed = (code: string, monthly: number | null, yearly: number | null, yearlyPerMonth: number | null, custom = false) => ({ code, currency: "USD", monthly, yearly, yearly_per_month: yearlyPerMonth, custom, paddle: { live: { monthly: code === "starter" ? "pri_m" : "", yearly: "" }, sandbox: { monthly: "", yearly: "" } } });
+const YEARLY = { code: "yearly", kind: "yearly", type: "percent", value: 20, applies_to: ["all"], active: true };
+const PRICES = { apps: { convergence: { discounts: [YEARLY], plans: [listed("free", 0, 0, 0), listed("starter", 49, 470, 39), listed("growth", 199, 1910, 159), listed("agency", 949, 9110, 759), listed("enterprise", 3999, null, null, true)] } } };
 const AI_LIMITS: Record<string, number> = { free: 0, starter: 200, growth: 800, agency: 2500, enterprise: 15000 };
 
 /** Reads the seeded catalog from the migrations, so the tests follow the real values. */
@@ -41,7 +42,7 @@ function seededPlans(): PricedPlan[] {
     const [key, plan] = [match[1], base.get(match[1])!];
     return {
       key, name: plan[2], sortOrder: Number(plan[3]), currency: "USD", isActive: true,
-      monthlyPriceCents: prices.get(key)!.monthlyPriceCents, yearlyPriceCents: prices.get(key)!.yearlyPriceCents, contactSales: plan[6] === "true",
+      monthlyPriceCents: prices.get(key)!.monthlyPriceCents, yearlyPriceCents: prices.get(key)!.yearlyPriceCents, yearlyPerMonthCents: prices.get(key)!.yearlyPerMonthCents, yearlySavingPercent: prices.get(key)!.yearlySavingPercent, contactSales: plan[6] === "true",
       contactLimit: number(match[2]), emailSendLimit: number(match[3]), dailyEmailLimit: number(match[4]), seatLimit: number(match[5]),
       aiRequestLimit: AI_LIMITS[key], workflowLimit: number(match[7]), pipelineLimit: number(match[8]), clientWorkspaceLimit: number(match[9]),
       emailBadge: match[10] === "true", bouncePauseBps: number(match[11]), complaintPauseBps: number(match[12]), comingSoon: match[13] ? [match[13]] : [],
@@ -55,15 +56,15 @@ const plan = (key: string) => plans.find((row) => row.key === key)!;
 test("the seeded catalog holds the approved limits", () => {
   assert.deepEqual(plans.map((row) => [row.key, row.monthlyPriceCents, row.yearlyPriceCents, row.contactLimit, row.emailSendLimit, row.dailyEmailLimit, row.seatLimit, row.workflowLimit]), [
     ["free", 0, 0, 2500, 500, 100, 2, 2],
-    ["starter", 4900, 47040, 10000, 40000, null, null, 20],
-    ["growth", 19900, 191040, 50000, 200000, null, null, null],
-    ["agency", 94900, 911040, 250000, 1000000, null, null, null],
+    ["starter", 4900, 47000, 10000, 40000, null, null, 20],
+    ["growth", 19900, 191000, 50000, 200000, null, null, null],
+    ["agency", 94900, 911000, 250000, 1000000, null, null, null],
     ["enterprise", null, null, null, null, null, null, null],
   ]);
 });
 
 test("public plans show the yearly saving and never an Enterprise figure", () => {
-  assert.deepEqual(plans.slice(1, 4).map((row) => [toPublicPlan(row).yearlyPricePerMonth, toPublicPlan(row).yearlySavingPercent]), [[39.2, 20], [159.2, 20], [759.2, 20]]);
+  assert.deepEqual(plans.slice(1, 4).map((row) => [toPublicPlan(row).yearlyPricePerMonth, toPublicPlan(row).yearlySavingPercent]), [[39, 20], [159, 20], [759, 20]]);
   const enterprise = toPublicPlan(plan("enterprise"));
   assert.equal(enterprise.contactSales, true);
   assert.equal(/\d/.test(JSON.stringify(enterprise)), false);
@@ -255,8 +256,11 @@ test("AI counts, limits and the trial length come only from the service", () => 
 
 test("prices come only from the Command Center list, and an unreadable list shows none", () => {
   const list = readPriceList(PRICES)!;
-  assert.deepEqual([...list].map(([key, row]) => [key, row.monthlyPriceCents, row.yearlyPriceCents]), [["free", 0, 0], ["starter", 4900, 47040], ["growth", 19900, 191040], ["agency", 94900, 911040], ["enterprise", null, null]]);
+  assert.deepEqual([...list].map(([key, row]) => [key, row.monthlyPriceCents, row.yearlyPriceCents]), [["free", 0, 0], ["starter", 4900, 47000], ["growth", 19900, 191000], ["agency", 94900, 911000], ["enterprise", null, null]]);
   assert.equal(list.get("starter")!.paddle.live.monthly, "pri_m");
+  const saving = (discount: object, code = "starter") => readPriceList({ apps: { convergence: { ...PRICES.apps.convergence, discounts: [{ ...YEARLY, ...discount }] } } })!.get(code)!.yearlySavingPercent;
+  assert.deepEqual([saving({}), saving({ active: false }), saving({ value: 15 }), saving({ applies_to: ["growth"] }), saving({ applies_to: ["growth"] }, "growth"), saving({ kind: "coupon" })], [20, null, 15, null, 20, null], "only an active yearly discount is shown");
+  assert.equal(readPriceList({ apps: { convergence: { plans: [listed("starter", 49, 470.4, 39.2)] } } })!.get("starter")!.yearlyPriceCents, null, "an amount with cents is not a price");
   for (const bad of [null, {}, { apps: {} }, { apps: { convergence: { plans: [] } } }, { apps: { convergence: { plans: [{ code: "free" }] } } }]) assert.equal(readPriceList(bad), null);
   const unpriced = toPublicPlan({ ...plan("starter"), monthlyPriceCents: null, yearlyPriceCents: null, aiRequestLimit: undefined });
   assert.deepEqual([unpriced.priceUnavailable, unpriced.contactSales, unpriced.monthlyPrice, unpriced.yearlyPrice, unpriced.contactLimit], [true, false, null, null, 10000]);

@@ -28,7 +28,7 @@ type Billing = {
 
 const open = (url: string) => window.open(url, "_blank", "noopener,noreferrer");
 const number = (value: number) => value.toLocaleString("en-US");
-const money = (value: number, currency: string) => new Intl.NumberFormat("en-US", { style: "currency", currency, minimumFractionDigits: Number.isInteger(value) ? 0 : 2 }).format(value);
+const money = (value: number, currency: string) => new Intl.NumberFormat("en-US", { style: "currency", currency, maximumFractionDigits: 0 }).format(value);
 
 function Usage({ row, contactSales }: { row: Billing["usage"][number]; contactSales: boolean }) {
   const share = row.limit ? Math.min(100, (row.used / row.limit) * 100) : 0;
@@ -48,7 +48,7 @@ function Usage({ row, contactSales }: { row: Billing["usage"][number]; contactSa
 const goToCheckout = (plan: string, period: BillingPeriod) => window.location.assign(`/checkout?${new URLSearchParams({ plan, billing_period: period })}`);
 
 function PlanCard({ plan, period, contactUrl, checkoutOpen, upgrade }: { plan: BillingPlan; period: BillingPeriod; contactUrl: string | null; checkoutOpen: boolean; upgrade: boolean }) {
-  const price = period === "yearly" ? plan.yearlyPricePerMonth : plan.monthlyPrice;
+  const price = period === "yearly" ? plan.yearlyPrice : plan.monthlyPrice;
   const free = plan.monthlyPrice === 0;
   const buyOnline = checkoutOpen && !plan.contactSales && !plan.priceUnavailable;
   return (
@@ -59,8 +59,8 @@ function PlanCard({ plan, period, contactUrl, checkoutOpen, upgrade }: { plan: B
         : plan.contactSales || price === null
         ? <><p className="mt-2 text-xl font-bold text-surface-50">Contact Sales</p><p className="mt-1 text-xs text-surface-400">Custom limits</p></>
         : <>
-            <p className="mt-2 text-xl font-bold text-surface-50">{money(price, plan.currency)}<span className="text-xs font-normal text-surface-400"> a month</span></p>
-            <p className="mt-1 text-xs text-surface-400">{free ? "Free, no card needed" : period === "yearly" && plan.yearlyPrice !== null ? `${money(plan.yearlyPrice, plan.currency)} billed yearly` : "Billed monthly"}</p>
+            <p className="mt-2 text-xl font-bold text-surface-50">{money(price, plan.currency)}<span className="text-xs font-normal text-surface-400"> a {period === "yearly" && !free ? "year" : "month"}</span></p>
+            <p className="mt-1 text-xs text-surface-400">{free ? "Free, no card needed" : period === "yearly" ? plan.yearlyPricePerMonth !== null ? `${money(plan.yearlyPricePerMonth, plan.currency)} a month, billed yearly` : "Billed yearly" : "Billed monthly"}</p>
             <ul className="mt-3 space-y-1.5">{plan.highlights.map((line) => <li key={line} className="flex gap-1.5 text-xs leading-4 text-surface-300"><Check size={12} className="mt-0.5 shrink-0 text-brand-400" />{line}</li>)}</ul>
           </>}
       <div className="mt-auto pt-4">

@@ -28,6 +28,8 @@ export type PricedPlan = PlanRow & {
   currency: string;
   monthlyPriceCents: number | null;
   yearlyPriceCents: number | null;
+  yearlyPerMonthCents: number | null;
+  yearlySavingPercent: number | null;
   /** Null means no cap, undefined means unknown. */
   aiRequestLimit?: number | null;
 };
@@ -291,8 +293,8 @@ export function toPublicPlan(plan: PricedPlan, brandName = "us"): PublicPlan {
     priceUnavailable: unpriced && !hidden,
     monthlyPrice: unpriced ? null : plan.monthlyPriceCents! / 100,
     yearlyPrice: unpriced ? null : plan.yearlyPriceCents! / 100,
-    yearlyPricePerMonth: unpriced ? null : Math.round(plan.yearlyPriceCents! / 12) / 100,
-    yearlySavingPercent: unpriced || !plan.monthlyPriceCents ? null : Math.round((1 - plan.yearlyPriceCents! / (plan.monthlyPriceCents * 12)) * 100),
+    yearlyPricePerMonth: unpriced || plan.yearlyPerMonthCents === null ? null : plan.yearlyPerMonthCents / 100,
+    yearlySavingPercent: unpriced ? null : plan.yearlySavingPercent,
     contactLimit: hidden ? null : plan.contactLimit,
     emailLimit: hidden ? null : plan.emailSendLimit,
     dailyEmailLimit: hidden ? null : plan.dailyEmailLimit,

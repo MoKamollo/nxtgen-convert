@@ -35,6 +35,8 @@ export async function getPricedCatalog(): Promise<PricedCatalog> {
         currency: price?.currency ?? "USD",
         monthlyPriceCents: price?.monthlyPriceCents ?? null,
         yearlyPriceCents: price?.yearlyPriceCents ?? null,
+        yearlyPerMonthCents: price?.yearlyPerMonthCents ?? null,
+        yearlySavingPercent: price?.yearlySavingPercent ?? null,
         aiRequestLimit: aiLimits?.get(plan.key),
       };
     }),
