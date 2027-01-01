@@ -4,15 +4,17 @@ import { db } from "@/db";
 import { contacts, deals, tickets, workflows, campaigns } from "@/db/schema";
 import { eq } from "drizzle-orm";
 import { fetchBrainContext } from "@/lib/brain";
-import { AI_NOT_SET_UP, aiConnection, completeChat } from "@/lib/ai";
-import { reserveUsage } from "@/lib/entitlements";
+import { AI_NOT_SET_UP, aiConfig, askAi } from "@/lib/ai";
+import { aiFailure } from "@/lib/ai-failure";
+import { aiCaller, getEntitlements } from "@/lib/entitlements";
+
+export const maxDuration = 120;
 
 async function POSTHandler(request: NextRequest) {
   const orgId = request.headers.get("x-tenant-id");
   if (!orgId) return NextResponse.json({ error: "Not authenticated" }, { status: 401 });
 
-  const ai = aiConnection(orgId);
-  if (!ai) return NextResponse.json({ error: AI_NOT_SET_UP }, { status: 503 });
+  if (!aiConfig()) return NextResponse.json({ error: AI_NOT_SET_UP }, { status: 503 });
 
   const body = await request.json().catch(() => null) as { message?: unknown; history?: unknown } | null;
   const userMessage = typeof body?.message === "string" ? body.message.trim().slice(0, 4_000) : "";
@@ -28,7 +30,7 @@ async function POSTHandler(request: NextRequest) {
 
   if (!userMessage) return NextResponse.json({ error: "Message required" }, { status: 400 });
 
-  const reservation = await reserveUsage(orgId, "ai_requests");
+  const entitlements = await getEntitlements(orgId);
 
   // Fetch live CRM snapshot
   const [contactRows, dealRows, ticketRows, workflowRows, campaignRows] = await Promise.all([
@@ -84,15 +86,15 @@ RULES:
 - Never make up data outside what's in the snapshot above`;
 
   try {
-    const reply = await completeChat(ai, {
+    const reply = await askAi({
+      ...aiCaller(orgId, entitlements),
+      feature: "assistant",
       maxTokens: 4_096,
       messages: [{ role: "system", content: systemPrompt }, ...history, { role: "user", content: userMessage }],
     });
     return NextResponse.json({ reply });
   } catch (err) {
-    await reservation.release();
-    console.error("[ai-chat]", err instanceof Error ? err.message : err);
-    return NextResponse.json({ error: "The AI could not answer. Please try again." }, { status: 502 });
+    return aiFailure("ai-chat", err, entitlements);
   }
 }
 

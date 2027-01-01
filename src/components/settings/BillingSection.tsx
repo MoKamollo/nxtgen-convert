@@ -15,6 +15,9 @@ type Billing = {
   usage: Array<{ metric: string; label: string; used: number; limit: number | null }>;
   plans: BillingPlan[];
   pendingChoice: { key: string; name: string; billingPeriod: BillingPeriod } | null;
+  trial: { endsAt: string; daysLeft: number; basePlanName: string } | null;
+  /** Set when this person can start a free trial now. */
+  trialOffer: { days: number; plans: Array<{ key: string; name: string }> } | null;
   /** This workspace can pay online now. */
   checkoutOpen: boolean;
   paidOnline: boolean;
@@ -47,11 +50,13 @@ const goToCheckout = (plan: string, period: BillingPeriod) => window.location.as
 function PlanCard({ plan, period, contactUrl, checkoutOpen, upgrade }: { plan: BillingPlan; period: BillingPeriod; contactUrl: string | null; checkoutOpen: boolean; upgrade: boolean }) {
   const price = period === "yearly" ? plan.yearlyPricePerMonth : plan.monthlyPrice;
   const free = plan.monthlyPrice === 0;
-  const buyOnline = checkoutOpen && !plan.contactSales;
+  const buyOnline = checkoutOpen && !plan.contactSales && !plan.priceUnavailable;
   return (
     <div className={cn("flex flex-col rounded-xl border p-4", plan.current ? "border-brand-500 bg-brand-500/5" : "border-surface-800 bg-surface-950")}>
       <div className="flex items-center justify-between gap-2"><p className="text-sm font-semibold text-surface-100">{plan.name}</p>{plan.current && <Badge variant="purple" size="sm">Current</Badge>}</div>
-      {plan.contactSales || price === null
+      {plan.priceUnavailable
+        ? <p className="mt-2 text-sm text-surface-300">Price not available right now</p>
+        : plan.contactSales || price === null
         ? <><p className="mt-2 text-xl font-bold text-surface-50">Contact Sales</p><p className="mt-1 text-xs text-surface-400">Custom limits</p></>
         : <>
             <p className="mt-2 text-xl font-bold text-surface-50">{money(price, plan.currency)}<span className="text-xs font-normal text-surface-400"> a month</span></p>
@@ -74,6 +79,8 @@ export function BillingSection() {
   const [error, setError] = useState("");
   const [showPlans, setShowPlans] = useState(false);
   const [period, setPeriod] = useState<BillingPeriod>("monthly");
+  const [startingTrial, setStartingTrial] = useState("");
+  const [trialError, setTrialError] = useState("");
   const sessionPlan = session?.org?.plan;
   const canPay = session?.role === "owner" || session?.role === "admin";
 
@@ -93,6 +100,21 @@ export function BillingSection() {
   // Billing asks for the newest plan, so the menu follows when it changed.
   useEffect(() => { if (billing && sessionPlan !== undefined && billing.plan.key !== sessionPlan) void reloadSession(); }, [billing, sessionPlan]);
 
+  const startTrial = async (plan: string) => {
+    setStartingTrial(plan);
+    setTrialError("");
+    try {
+      const response = await apiFetch(apiUrl("/api/billing/trial"), { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ plan }) });
+      const body = await response.json();
+      if (!response.ok) throw new Error(body.error);
+      await load();
+    } catch (cause) {
+      setTrialError(cause instanceof Error && cause.message ? cause.message : "The trial could not be started. Please try again.");
+    } finally {
+      setStartingTrial("");
+    }
+  };
+
   return (
     <div className="space-y-5">
       <div><h2 className="text-lg font-bold text-surface-50">Billing and plans</h2><p className="mt-0.5 text-sm text-surface-400">Your plan and what you have used</p></div>
@@ -103,9 +125,17 @@ export function BillingSection() {
             <Button size="sm" variant="primary" onClick={() => setShowPlans(true)}>Continue</Button>
           </div>
         )}
+        {billing.trialOffer && (
+          <div className="rounded-xl border border-surface-800 bg-surface-900/50 p-5">
+            <h3 className="text-sm font-semibold text-surface-200">Try a plan free for {billing.trialOffer.days} days</h3>
+            <p className="mt-2 text-xs leading-5 text-surface-400">No card needed. Each account can start one trial. Email limits stay as they are on your current plan. When the trial ends there is no charge and your data is kept.</p>
+            <div className="mt-4 flex flex-wrap gap-2">{billing.trialOffer.plans.map((plan) => <Button key={plan.key} size="sm" variant="primary" disabled={startingTrial !== ""} onClick={() => void startTrial(plan.key)}>{startingTrial === plan.key ? "Starting" : `Try ${plan.name}`}</Button>)}</div>
+            {trialError && <p role="alert" className="mt-3 text-xs text-red-400">{trialError}</p>}
+          </div>
+        )}
         <div className="rounded-xl border border-surface-800 bg-surface-900/50 p-5">
           <div className="flex flex-wrap items-center justify-between gap-3">
-            <div><p className="text-xs text-surface-400">Current plan</p><p className="text-base font-bold text-surface-50">{billing.plan.name}</p></div>
+            <div><p className="text-xs text-surface-400">Current plan</p><p className="text-base font-bold text-surface-50">{billing.plan.name}</p>{billing.trial && <p className="mt-0.5 text-xs text-surface-400">{billing.trial.daysLeft === 1 ? "1 day" : `${billing.trial.daysLeft} days`} left. Then the workspace goes back to {billing.trial.basePlanName}, with no charge.</p>}</div>
             <Button variant="outline" onClick={() => setShowPlans(true)}>Change plan</Button>
           </div>
           <div className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-2">{billing.usage.map((row) => <Usage key={row.metric} row={row} contactSales={billing.plan.contactSales} />)}</div>

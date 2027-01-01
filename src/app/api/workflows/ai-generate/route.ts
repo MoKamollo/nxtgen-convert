@@ -3,11 +3,14 @@ import { NextRequest, NextResponse } from "next/server";
 import { db } from "@/db";
 import { workflows } from "@/db/schema";
 import { eq } from "drizzle-orm";
-import { AI_NOT_SET_UP, aiConnection, completeChat } from "@/lib/ai";
+import { AI_NOT_SET_UP, aiConfig, askAi } from "@/lib/ai";
+import { aiFailure } from "@/lib/ai-failure";
 import { validateWorkflowDefinition } from "@/lib/workflow-validation";
 import { createDraftWorkflowVersion } from "@/lib/workflow-versions";
-import { assertWorkflowCapacity, reserveUsage } from "@/lib/entitlements";
+import { aiCaller, assertWorkflowCapacity, getEntitlements } from "@/lib/entitlements";
 import { PlanLimitError } from "@/lib/plan-rules";
+
+export const maxDuration = 120;
 
 function extractJson(value: string) {
   const fenced = value.match(/```(?:json)?\s*([\s\S]*?)```/i)?.[1] ?? value;
@@ -23,23 +26,20 @@ async function POSTHandler(request: NextRequest) {
   try {
     const { description } = await request.json();
     if (!String(description ?? "").trim()) return NextResponse.json({ error: "Describe the workflow you want" }, { status: 400 });
-    const ai = aiConnection(orgId);
-    if (!ai) return NextResponse.json({ error: AI_NOT_SET_UP }, { status: 503 });
+    if (!aiConfig()) return NextResponse.json({ error: AI_NOT_SET_UP }, { status: 503 });
     await assertWorkflowCapacity(orgId);
-    const reservation = await reserveUsage(orgId, "ai_requests");
-    const answer = await completeChat(ai, {
+    const entitlements = await getEntitlements(orgId);
+    const answer = await askAi({
+      ...aiCaller(orgId, entitlements),
+      feature: "workflow-draft",
       json: true,
       maxTokens: 8_192,
       messages: [
         { role: "system", content: "Return only valid JSON with this exact shape: {\"name\":string,\"description\":string,\"trigger\":{\"event\":string},\"steps\":[{\"type\":string,\"action\":string,\"config\":object}]}. Use only these implemented triggers: contact.created, deal.stage_changed, manual. Use only these implemented step types: send_email, wait, create_activity, update_contact. Each step must have {type,config}." },
         { role: "user", content: String(description) },
       ],
-    }).catch(async (error) => {
-      await reservation.release();
-      console.error("[ai-generate]", error instanceof Error ? error.message : error);
-      return null;
-    });
-    if (answer === null) return NextResponse.json({ error: "The AI could not answer. Please try again." }, { status: 502 });
+    }).catch((error: unknown) => aiFailure("ai-generate", error, entitlements));
+    if (answer instanceof NextResponse) return answer;
     const generated = extractJson(answer);
     if (!generated.name || !generated.trigger || !Array.isArray(generated.steps)) throw new Error("Invalid workflow structure");
     const definition = validateWorkflowDefinition({ trigger: generated.trigger, steps: generated.steps });

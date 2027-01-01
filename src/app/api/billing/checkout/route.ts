@@ -6,22 +6,24 @@ import { withApiGuard } from "@/lib/api-guard";
 import { getAppConfig } from "@/lib/app-config";
 import { billingConfig, billingWorkspace, checkoutIsOpen, checkoutMessage, fetchCheckoutPolicy, startCheckout } from "@/lib/billing-client";
 import { canBuyOnline, getEntitlements } from "@/lib/entitlements";
+import { getPricedCatalog } from "@/lib/plan-catalog";
 import { refreshPlan } from "@/lib/plan-refresh";
-import { normalizeBillingPeriod, type BillingPeriod, type PlanRow } from "@/lib/plan-rules";
+import { normalizeBillingPeriod, type BillingPeriod, type PricedPlan } from "@/lib/plan-rules";
 
 const refuse = (code: string, status = 409) => NextResponse.json({ error: checkoutMessage(code), code }, { status });
 
 /** The plan the buyer asked for, or the reason this workspace cannot buy it here. */
-async function readOrder(organizationId: string, planKey: unknown, billingPeriod: unknown): Promise<{ plan: PlanRow; period: BillingPeriod; amountCents: number } | NextResponse> {
+async function readOrder(organizationId: string, planKey: unknown, billingPeriod: unknown): Promise<{ plan: PricedPlan; period: BillingPeriod; amountCents: number; listPriceId: string } | NextResponse> {
   if (!checkoutIsOpen()) return refuse("CHECKOUT_CLOSED");
   await refreshPlan(organizationId, { force: true });
-  const entitlements = await getEntitlements(organizationId);
+  const [entitlements, { plans, prices }] = await Promise.all([getEntitlements(organizationId), getPricedCatalog()]);
+  if (!prices) return refuse("PRICES_UNAVAILABLE", 503);
   const period = normalizeBillingPeriod(billingPeriod);
-  const plan = entitlements.plans.find((row) => row.key === planKey && row.isActive && !row.contactSales);
+  const plan = plans.find((row) => row.key === planKey && row.isActive && !row.contactSales);
   const amountCents = period === "yearly" ? plan?.yearlyPriceCents : plan?.monthlyPriceCents;
   if (!plan || !period || !amountCents) return NextResponse.json({ error: "Choose a paid plan and monthly or yearly billing.", code: "INVALID_PLAN" }, { status: 422 });
   if (!canBuyOnline(entitlements)) return refuse("ALREADY_SUBSCRIBED");
-  return { plan, period, amountCents };
+  return { plan, period, amountCents, listPriceId: prices.get(plan.key)?.paddle[billingConfig().paddleEnvironment][period] ?? "" };
 }
 
 async function readPolicy() {
@@ -57,6 +59,7 @@ async function POSTHandler(request: NextRequest) {
     period: order.period === "yearly" ? "annual" : "monthly",
     amountCents: order.amountCents,
     currency: order.plan.currency,
+    listPriceId: order.listPriceId,
   });
   if ("error" in session) {
     console.warn("[billing.checkout] not started:", session.error);

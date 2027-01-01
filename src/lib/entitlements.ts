@@ -1,12 +1,18 @@
 import { and, eq, gt, isNull, ne, or, sql } from "drizzle-orm";
 import { db } from "@/db";
-import { contacts, organizationInvitations, organizationMemberships, organizations, usageCounters, workflows } from "@/db/schema";
+import { contacts, organizationInvitations, organizationMemberships, organizations, planTrials, usageCounters, workflows } from "@/db/schema";
 import { getPlanCatalog } from "@/lib/plan-catalog";
 import { refreshPlan } from "@/lib/plan-refresh";
-import { FEATURE_LABELS, featureError, limitError, planLimits, type LimitMetric, type PlanLimits, type PlanRow } from "@/lib/plan-rules";
+import { aiPlanCode, type AiCaller } from "@/lib/ai";
+import { FEATURE_LABELS, featureError, limitError, lowestPlanKey, planLimits, planOnTrial, trialIsActive, type LimitMetric, type PlanLimits, type PlanRow, type Trial } from "@/lib/plan-rules";
 
 export type Entitlements = {
+  /** The plan that applies now: the tried plan while a trial runs. */
   planKey: string | null;
+  /** The plan the workspace is really on. */
+  basePlanKey: string | null;
+  /** The running trial, if any. */
+  trial: Trial | null;
   plan: PlanRow | null;
   planName: string;
   /** "billing" when the billing service set the plan, "manual" when the owner did. */
@@ -17,23 +23,29 @@ export type Entitlements = {
   plans: PlanRow[];
 };
 
-const NO_LIMITS: PlanLimits = { contacts: null, seats: null, ai_requests: null, email_sends: null, daily_emails: null, workflows: null };
+const NO_LIMITS: PlanLimits = { contacts: null, seats: null, email_sends: null, daily_emails: null, workflows: null };
 
 export async function getEntitlements(organizationId: string): Promise<Entitlements> {
   const planInUse = await refreshPlan(organizationId);
-  const [{ plans }, [organization]] = await Promise.all([
+  const [{ plans }, [organization], [latestTrial]] = await Promise.all([
     getPlanCatalog(),
     db.select({ planKey: organizations.planKey, planSource: organizations.planSource, overrides: organizations.planOverrides, legacyFeatures: organizations.legacyFeatures })
       .from(organizations).where(eq(organizations.id, organizationId)).limit(1),
+    db.select({ planKey: planTrials.planKey, basePlanKey: planTrials.basePlanKey, startedAt: planTrials.startedAt, endsAt: planTrials.endsAt })
+      .from(planTrials).where(eq(planTrials.organizationId, organizationId)).limit(1),
   ]);
   if (!organization) throw new Error("Organization not found");
   const allFeatures = Object.keys(FEATURE_LABELS);
-  const plan = plans.find((row) => row.key === (planInUse ?? organization.planKey));
-  if (!plan) return { planKey: null, plan: null, planName: "Legacy", planSource: organization.planSource, contactSales: false, limits: NO_LIMITS, features: allFeatures, plans };
+  const base = plans.find((row) => row.key === (planInUse ?? organization.planKey));
+  if (!base) return { planKey: null, basePlanKey: null, trial: null, plan: null, planName: "Legacy", planSource: organization.planSource, contactSales: false, limits: NO_LIMITS, features: allFeatures, plans };
+  const tried = organization.planSource !== "manual" && trialIsActive(latestTrial, base.key) ? plans.find((row) => row.key === latestTrial.planKey) : undefined;
+  const plan = tried ? planOnTrial(tried, base) : base;
   return {
     planKey: plan.key,
+    basePlanKey: base.key,
+    trial: tried ? latestTrial : null,
     plan,
-    planName: plan.name,
+    planName: tried ? `${plan.name} trial` : plan.name,
     planSource: organization.planSource,
     contactSales: plan.contactSales,
     limits: planLimits(plan, organization.overrides),
@@ -43,8 +55,13 @@ export async function getEntitlements(organizationId: string): Promise<Entitleme
 }
 
 /** A workspace that already pays, or whose plan the owner set, never starts a second subscription. */
-export function canBuyOnline({ plan, planSource }: Pick<Entitlements, "plan" | "planSource">): boolean {
-  return planSource !== "manual" && plan !== null && plan.monthlyPriceCents === 0;
+export function canBuyOnline({ basePlanKey, planSource, plans }: Pick<Entitlements, "basePlanKey" | "planSource" | "plans">): boolean {
+  return planSource !== "manual" && basePlanKey !== null && basePlanKey === lowestPlanKey(plans);
+}
+
+/** Who asks the AI service, and under which plan. The service counts and applies the limit. */
+export function aiCaller(organizationId: string, { planKey, trial }: Pick<Entitlements, "planKey" | "trial">): AiCaller {
+  return { workspace: organizationId, plan: aiPlanCode(organizationId, { planKey, onTrial: trial !== null }) };
 }
 
 export async function assertFeature(organizationId: string, feature: string): Promise<void> {
@@ -71,7 +88,7 @@ export async function countSeats(organizationId: string): Promise<{ members: num
 function assertWithin(entitlements: Entitlements, metric: LimitMetric, used: number, adding: number): void {
   const limit = entitlements.limits[metric];
   if (limit === null || used + adding <= limit) return;
-  throw limitError({ plans: entitlements.plans, planKey: entitlements.planKey, planName: entitlements.planName, metric, limit, used, adding });
+  throw limitError({ plans: entitlements.plans, planKey: entitlements.basePlanKey, planName: entitlements.planName, metric, limit, used, adding });
 }
 
 export async function assertContactCapacity(organizationId: string, adding = 1): Promise<void> {
@@ -101,7 +118,7 @@ export async function assertWorkflowCapacity(organizationId: string): Promise<vo
   assertWithin(entitlements, "workflows", await countWorkflows(organizationId), 1);
 }
 
-export type MeteredMetric = "email_sends" | "daily_emails" | "ai_requests";
+export type MeteredMetric = "email_sends" | "daily_emails";
 
 /** Months and days are counted in UTC. */
 export function currentPeriod(metric: MeteredMetric = "email_sends", now = new Date()): string {
@@ -112,7 +129,7 @@ export async function getMonthlyUsage(organizationId: string): Promise<Record<Me
   const rows = await db.select({ metric: usageCounters.metric, used: usageCounters.used }).from(usageCounters)
     .where(and(eq(usageCounters.organizationId, organizationId), or(eq(usageCounters.period, currentPeriod()), eq(usageCounters.period, currentPeriod("daily_emails")))));
   const used = new Map(rows.map((row) => [row.metric, row.used]));
-  return { email_sends: used.get("email_sends") ?? 0, daily_emails: used.get("daily_emails") ?? 0, ai_requests: used.get("ai_requests") ?? 0 };
+  return { email_sends: used.get("email_sends") ?? 0, daily_emails: used.get("daily_emails") ?? 0 };
 }
 
 /**
@@ -134,7 +151,7 @@ export async function reserveUsage(organizationId: string, metric: MeteredMetric
     RETURNING used`) : null;
   if (!result?.rows.length) {
     const used = (await getMonthlyUsage(organizationId))[metric];
-    throw limitError({ plans: entitlements.plans, planKey: entitlements.planKey, planName: entitlements.planName, metric, limit: limit!, used, adding: amount });
+    throw limitError({ plans: entitlements.plans, planKey: entitlements.basePlanKey, planName: entitlements.planName, metric, limit: limit!, used, adding: amount });
   }
   return { period, release: (count = amount) => releaseUsage(organizationId, metric, period, Math.min(count, amount)) };
 }

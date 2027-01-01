@@ -125,6 +125,7 @@ export const plans = pgTable("plans", {
   name: text("name").notNull(),
   sortOrder: integer("sort_order").notNull(),
   currency: text("currency").default("USD").notNull(),
+  /** Unused, kept so the previous release still runs: prices come from lib/prices, AI limits from lib/ai. */
   monthlyPriceCents: integer("monthly_price_cents"),
   yearlyPriceCents: integer("yearly_price_cents"),
   contactSales: boolean("contact_sales").default(false).notNull(),
@@ -146,6 +147,18 @@ export const plans = pgTable("plans", {
   features: text("features").array().default([]).notNull(),
   createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
   updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
+});
+
+/** One free trial per account and per workspace. endsAt is saved at the start and never recalculated. */
+export const planTrials = pgTable("plan_trials", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  organizationId: uuid("organization_id").unique(),
+  accountHash: text("account_hash").notNull().unique(),
+  basePlanKey: text("base_plan_key").references(() => plans.key, { onUpdate: "cascade" }).notNull(),
+  planKey: text("plan_key").references(() => plans.key, { onUpdate: "cascade" }).notNull(),
+  startedAt: timestamp("started_at", { withTimezone: true }).notNull(),
+  endsAt: timestamp("ends_at", { withTimezone: true }).notNull(),
+  createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
 });
 
 export const planAliases = pgTable("plan_aliases", {

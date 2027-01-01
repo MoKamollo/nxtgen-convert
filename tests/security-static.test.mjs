@@ -48,6 +48,17 @@ test("production source does not contain known insecure fallback secrets", async
   assert.deepEqual(violations, []);
 });
 
+test("no AI provider, AI limit or price is kept in the app", async () => {
+  const files = await walk(new URL("../src", import.meta.url).pathname);
+  const violations = [];
+  for (const file of files) {
+    const source = await readFile(file, "utf8");
+    if (/api\.openai\.com|api\.groq\.com|api\.anthropic\.com|OPENAI_API_KEY|GROQ_API_KEY|reserveUsage\([^)]*"ai/.test(source)) violations.push(file);
+    if (!file.endsWith("db/schema.ts") && /monthly_price_cents|yearly_price_cents|ai_request_limit/.test(source)) violations.push(file);
+  }
+  assert.deepEqual(violations, []);
+});
+
 test("integration connection routes do not create boolean connected states", async () => {
   const directory = new URL("../src/app/api/integrations", import.meta.url).pathname;
   const files = await walk(directory);

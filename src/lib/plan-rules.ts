@@ -1,19 +1,16 @@
-// Pure plan logic. No prices, limits or plan names live here: they come from the plans table.
+// Pure plan logic. Plan names, features and limits come from the plans table. Prices and AI
+// limits come from Command Center (lib/prices and lib/ai).
 
-export type LimitMetric = "contacts" | "seats" | "ai_requests" | "email_sends" | "daily_emails" | "workflows";
+export type LimitMetric = "contacts" | "seats" | "email_sends" | "daily_emails" | "workflows";
 
 export type PlanRow = {
   key: string;
   name: string;
   sortOrder: number;
-  currency: string;
-  monthlyPriceCents: number | null;
-  yearlyPriceCents: number | null;
   contactSales: boolean;
   isActive: boolean;
   contactLimit: number | null;
   seatLimit: number | null;
-  aiRequestLimit: number | null;
   emailSendLimit: number | null;
   dailyEmailLimit: number | null;
   workflowLimit: number | null;
@@ -24,6 +21,15 @@ export type PlanRow = {
   complaintPauseBps: number | null;
   comingSoon: string[];
   features: string[];
+};
+
+/** A plan with what Command Center says about it. Null prices on a plan for sale mean the list could not be read. */
+export type PricedPlan = PlanRow & {
+  currency: string;
+  monthlyPriceCents: number | null;
+  yearlyPriceCents: number | null;
+  /** Null means no cap, undefined means unknown. */
+  aiRequestLimit?: number | null;
 };
 
 export type PlanLimits = Record<LimitMetric, number | null>;
@@ -50,7 +56,6 @@ export const FEATURE_LABELS: Record<string, string> = {
 const METRIC_LABELS: Record<LimitMetric, string> = {
   contacts: "contacts",
   seats: "team seats",
-  ai_requests: "AI requests a month",
   email_sends: "emails a month",
   daily_emails: "emails a day",
   workflows: "workflows",
@@ -127,7 +132,6 @@ export function planLimits(plan: PlanRow, overrides: unknown): PlanLimits {
   return {
     contacts: pick("contact_limit", plan.contactLimit),
     seats: pick("seat_limit", plan.seatLimit),
-    ai_requests: pick("ai_request_limit", plan.aiRequestLimit),
     email_sends: pick("email_send_limit", plan.emailSendLimit),
     daily_emails: pick("daily_email_limit", plan.dailyEmailLimit),
     workflows: pick("workflow_limit", plan.workflowLimit),
@@ -143,6 +147,42 @@ export function lowestPlanKey(plans: PlanRow[]): string {
   const lowest = sortPlans(plans.filter((plan) => plan.isActive))[0];
   if (!lowest) throw new Error("The plan catalog is empty");
   return lowest.key;
+}
+
+/** The next plan on sale above this one. */
+export function nextPlan(plans: PlanRow[], currentKey: string | null): PlanRow | null {
+  const current = plans.find((plan) => plan.key === currentKey);
+  return current ? sortPlans(plans).find((plan) => plan.isActive && plan.sortOrder > current.sortOrder) ?? null : null;
+}
+
+/** A free workspace may try any plan sold online. A paying one may try only the next plan up. */
+export function trialPlans(plans: PlanRow[], baseKey: string | null): PlanRow[] {
+  const next = nextPlan(plans, baseKey);
+  if (!next) return [];
+  if (baseKey !== lowestPlanKey(plans)) return next.contactSales ? [] : [next];
+  return sortPlans(plans).filter((plan) => plan.isActive && !plan.contactSales && plan.key !== baseKey);
+}
+
+export type Trial = { planKey: string; basePlanKey: string; startedAt: Date; endsAt: Date };
+
+/** Runs until its saved end date, and only while the workspace is still on the plan it started from. */
+export function trialIsActive(trial: Trial | null | undefined, baseKey: string | null, now = new Date()): boolean {
+  return Boolean(trial && trial.basePlanKey === baseKey && trial.startedAt <= now && now < trial.endsAt);
+}
+
+/**
+ * The tried plan, with the base plan's email rules. A trial needs no card, so it
+ * must not open bulk email: volume, badge and automatic pauses stay as they were.
+ */
+export function planOnTrial(tried: PlanRow, base: PlanRow): PlanRow {
+  return {
+    ...tried,
+    emailSendLimit: base.emailSendLimit,
+    dailyEmailLimit: base.dailyEmailLimit,
+    emailBadge: base.emailBadge,
+    bouncePauseBps: base.bouncePauseBps,
+    complaintPauseBps: base.complaintPauseBps,
+  };
 }
 
 /** The next plan up that fits the need, or null when none does. */
@@ -169,7 +209,7 @@ export class PlanLimitError extends Error {
   }
 }
 
-function upgradeRef(plan: PlanRow | null) {
+export function upgradeRef(plan: PlanRow | null) {
   return plan ? { key: plan.key, name: plan.name, contactSales: plan.contactSales } : null;
 }
 
@@ -196,6 +236,8 @@ export type PublicPlan = {
   name: string;
   currency: string;
   contactSales: boolean;
+  /** True when the price list could not be read. No price is shown and nothing can be bought. */
+  priceUnavailable: boolean;
   monthlyPrice: number | null;
   yearlyPrice: number | null;
   yearlyPricePerMonth: number | null;
@@ -205,7 +247,8 @@ export type PublicPlan = {
   emailLimit: number | null;
   dailyEmailLimit: number | null;
   seatLimit: number | null;
-  aiRequestLimit: number | null;
+  /** Left out when it is not known. */
+  aiRequestLimit?: number | null;
   workflowLimit: number | null;
   pipelineLimit: number | null;
   clientWorkspaceLimit: number | null;
@@ -219,14 +262,14 @@ export type PublicPlan = {
 const amount = (value: number | null, one: string, many: string) =>
   value === null ? `Unlimited ${many}` : `${value.toLocaleString("en-US")} ${value === 1 ? one : many}`;
 
-function planHighlights(plan: PlanRow, brandName: string): string[] {
+function planHighlights(plan: PricedPlan, brandName: string): string[] {
   const domain = plan.features.includes("sending_domain"), api = plan.features.includes("developer_api");
   const simple = plan.features.includes("journey_orchestration") ? "" : "simple ";
   return [
     amount(plan.contactLimit, "contact", "contacts"),
     `${amount(plan.emailSendLimit, "email", "emails")} a month${plan.dailyEmailLimit === null ? "" : `, up to ${plan.dailyEmailLimit.toLocaleString("en-US")} a day`}`,
     amount(plan.seatLimit, "user", "users"),
-    `${amount(plan.aiRequestLimit, "AI request", "AI requests")} a month`,
+    ...(plan.aiRequestLimit === undefined || plan.aiRequestLimit === 0 ? [] : [`${amount(plan.aiRequestLimit, "AI request", "AI requests")} a month`]),
     amount(plan.workflowLimit, `${simple}workflow`, `${simple}workflows`),
     ...(plan.pipelineLimit === null ? [] : [amount(plan.pipelineLimit, "sales pipeline", "sales pipelines")]),
     ...(domain ? ["Your own sending domain"] : []),
@@ -237,17 +280,19 @@ function planHighlights(plan: PlanRow, brandName: string): string[] {
 }
 
 /** Safe to publish. A Contact Sales plan never carries a price or a limit. */
-export function toPublicPlan(plan: PlanRow, brandName = "us"): PublicPlan {
-  const hidden = plan.contactSales || plan.monthlyPriceCents === null || plan.yearlyPriceCents === null;
+export function toPublicPlan(plan: PricedPlan, brandName = "us"): PublicPlan {
+  const hidden = plan.contactSales;
+  const unpriced = hidden || plan.monthlyPriceCents === null || plan.yearlyPriceCents === null;
   return {
     key: plan.key,
     name: plan.name,
     currency: plan.currency,
     contactSales: plan.contactSales,
-    monthlyPrice: hidden ? null : plan.monthlyPriceCents! / 100,
-    yearlyPrice: hidden ? null : plan.yearlyPriceCents! / 100,
-    yearlyPricePerMonth: hidden ? null : Math.round(plan.yearlyPriceCents! / 12) / 100,
-    yearlySavingPercent: hidden || !plan.monthlyPriceCents ? null : Math.round((1 - plan.yearlyPriceCents! / (plan.monthlyPriceCents * 12)) * 100),
+    priceUnavailable: unpriced && !hidden,
+    monthlyPrice: unpriced ? null : plan.monthlyPriceCents! / 100,
+    yearlyPrice: unpriced ? null : plan.yearlyPriceCents! / 100,
+    yearlyPricePerMonth: unpriced ? null : Math.round(plan.yearlyPriceCents! / 12) / 100,
+    yearlySavingPercent: unpriced || !plan.monthlyPriceCents ? null : Math.round((1 - plan.yearlyPriceCents! / (plan.monthlyPriceCents * 12)) * 100),
     contactLimit: hidden ? null : plan.contactLimit,
     emailLimit: hidden ? null : plan.emailSendLimit,
     dailyEmailLimit: hidden ? null : plan.dailyEmailLimit,

@@ -140,6 +140,15 @@ test("security array columns are normalized, non-null, and reversible", async ()
 });
 
 
+test("trials are one per account and workspace, and the migration is reversible", async () => {
+  const up = await readFile(new URL("../drizzle/0020_shared_ai_prices_trials.sql", import.meta.url), "utf8");
+  const down = await readFile(new URL("../drizzle/0020_shared_ai_prices_trials.down.sql", import.meta.url), "utf8");
+  assert.match(up, /organization_id uuid UNIQUE/);
+  assert.match(up, /account_hash text NOT NULL UNIQUE/);
+  assert.doesNotMatch(up, /DROP COLUMN|DELETE FROM/);
+  assert.match(down, /DROP TABLE IF EXISTS plan_trials/);
+});
+
 test("release validation evidence is append only, tenant isolated, and reversible", async () => {
   const up = await readFile(new URL("../drizzle/0013_release_validation_evidence.sql", import.meta.url), "utf8");
   const down = await readFile(new URL("../drizzle/0013_release_validation_evidence.down.sql", import.meta.url), "utf8");
