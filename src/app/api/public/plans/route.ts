@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { getAppConfig } from "@/lib/app-config";
-import { getPlanCatalog } from "@/lib/plan-catalog";
+import { getPricedCatalog } from "@/lib/plan-catalog";
 import { toPublicPlan } from "@/lib/plan-rules";
 
 export const dynamic = "force-dynamic";
@@ -15,7 +15,7 @@ const HEADERS = {
 
 export async function GET() {
   try {
-    const [{ plans }, config] = await Promise.all([getPlanCatalog(), getAppConfig()]);
+    const [{ plans }, config] = await Promise.all([getPricedCatalog(), getAppConfig()]);
     return NextResponse.json({ plans: plans.filter((plan) => plan.isActive).map((plan) => toPublicPlan(plan, config.brandName || undefined)), contactUrl: config.contactUrl || null, refund: config.refundUrl ? { days: Number(config.refundDays) || null, url: config.refundUrl } : null }, { headers: HEADERS });
   } catch (error) {
     console.error("[public-plans]", error);

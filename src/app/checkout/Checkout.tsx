@@ -135,7 +135,7 @@ export function Checkout({ planKey, period, processing }: { planKey: string; per
     setStarting(false);
   }
 
-  const price = order && new Intl.NumberFormat("en-US", { style: "currency", currency: order.plan.currency, minimumFractionDigits: Number.isInteger(order.plan.price) ? 0 : 2 }).format(order.plan.price);
+  const price = order && new Intl.NumberFormat("en-US", { style: "currency", currency: order.plan.currency, maximumFractionDigits: 0 }).format(order.plan.price);
   const link = "text-brand-400 underline underline-offset-2 hover:text-brand-300";
   return (
     <div className="mx-auto max-w-xl space-y-5 p-4 sm:p-8">

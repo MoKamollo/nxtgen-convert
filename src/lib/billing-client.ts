@@ -156,20 +156,22 @@ export async function fetchCheckoutPolicy(expected: { termsUrl: string; refundUr
 export type CheckoutSession = { priceId: string; customData: Record<string, unknown> };
 
 /** Reads a started checkout and refuses one whose price is not the price the buyer was shown. */
-export function readCheckoutSession(response: BillingResponse | null, expected: { period: "monthly" | "annual"; amountCents: number; currency: string; environment: string }): CheckoutSession | { error: string } {
+export function readCheckoutSession(response: BillingResponse | null, expected: { period: "monthly" | "annual"; amountCents: number; currency: string; environment: string; listPriceId?: string }): CheckoutSession | { error: string } {
   if (!response) return { error: "BILLING_UNAVAILABLE" };
   const { body } = response;
   if (response.status !== 201) return { error: typeof body.error === "string" ? body.error : "CHECKOUT_FAILED" };
   if (body.billing_period !== expected.period || body.currency !== expected.currency || body.amount_minor_units !== expected.amountCents) return { error: "OFFER_PRICE_MISMATCH" };
   if (body.environment !== expected.environment) return { error: "ENVIRONMENT_MISMATCH" };
   if (typeof body.provider_price_id !== "string" || !body.provider_price_id) return { error: "CHECKOUT_FAILED" };
+  // When the price list names the Paddle price, it must be this one.
+  if (expected.listPriceId && body.provider_price_id !== expected.listPriceId) return { error: "OFFER_PRICE_MISMATCH" };
   const customData = body.custom_data && typeof body.custom_data === "object" ? body.custom_data as Record<string, unknown> : {};
   return { priceId: body.provider_price_id, customData };
 }
 
 export async function startCheckout(input: {
   workspaceId: string; tenantId: string; userId: string; planKey: string; revision: string;
-  period: "monthly" | "annual"; amountCents: number; currency: string;
+  period: "monthly" | "annual"; amountCents: number; currency: string; listPriceId?: string;
 }): Promise<CheckoutSession | { error: string }> {
   const response = await billingRequest("POST", "/v1/checkout-sessions", { json: {
     policy_acceptance: {
@@ -183,7 +185,7 @@ export async function startCheckout(input: {
     tier_key: `${TIER_PREFIX}${input.planKey}`,
     tenant_id: input.tenantId,
   } });
-  return readCheckoutSession(response, { period: input.period, amountCents: input.amountCents, currency: input.currency, environment: billingConfig().paddleEnvironment });
+  return readCheckoutSession(response, { period: input.period, amountCents: input.amountCents, currency: input.currency, environment: billingConfig().paddleEnvironment, listPriceId: input.listPriceId });
 }
 
 const CHECKOUT_MESSAGES: Record<string, string> = {
@@ -193,6 +195,7 @@ const CHECKOUT_MESSAGES: Record<string, string> = {
   WORKSPACE_NOT_LINKED: "This workspace is not linked to a billing account yet. Contact us and we will set it up.",
   POLICY_ACCEPTANCE_REQUIRED: "Please accept the Terms of Use and the Refund and Cancellation Policy first.",
   ALREADY_SUBSCRIBED: "This workspace already has a paid plan. Contact us to change it, so you are never charged twice.",
+  PRICES_UNAVAILABLE: "Prices are not available right now, so checkout is off. Nothing was charged. Please try again shortly.",
   OFFER_PRICE_MISMATCH: "The price at checkout does not match the price shown here, so we stopped. Nothing was charged. Contact us.",
 };
 

@@ -3,24 +3,34 @@ import { invitationEmail, standardEmailHtml, type StandardEmail } from "../src/l
 import { RESET_TOKEN } from "../src/lib/reset-token.ts";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
-import { aiConnection, completeChat } from "../src/lib/ai.ts";
+import {
+  aiConfig, aiPlanCode, askAi, readAiAnswer, readAiPlanLimits, readAiUsage, readTrialDays, signAiRequest, type AiResponse,
+} from "../src/lib/ai.ts";
 import {
   billingConfig, billingQuery, billingWorkspace, checkoutIsOpen, checkoutMessage, decidePlan, readBillingPlan, readCheckoutPolicy, readCheckoutSession, signBillingRequest,
 } from "../src/lib/billing-client.ts";
 import { ImportError, parseContactImport } from "../src/lib/contact-import.ts";
 import { appendToBody, marketingFooter, unsubscribeHeaders } from "../src/lib/marketing-email.ts";
 import {
-  apiFeature, featureError, limitError, lowestPlanKey, needsJourneyOrchestration, normalizeBillingPeriod, pageUnlocked, pauseReason, planForLimit, planLimits, toPublicPlan,
-  type LimitMetric, type PlanRow,
+  apiFeature, featureError, limitError, lowestPlanKey, needsJourneyOrchestration, normalizeBillingPeriod, pageUnlocked, pauseReason, planForLimit, planLimits, planOnTrial,
+  toPublicPlan, trialIsActive, trialPlans, type LimitMetric, type PricedPlan,
 } from "../src/lib/plan-rules.ts";
+import { readPriceList } from "../src/lib/prices.ts";
 import { invalidContactValue } from "../src/lib/identity-values.ts";
 import { withoutDatabaseText } from "../src/lib/safe-error.ts";
 import { chooseSender, formatSender, normalizeDomain, parseSender } from "../src/lib/sender-address.ts";
 
 process.env.IDENTITY_HASHING_SECRET = "identity-secret-longer-than-thirty-two-characters";
 
+/** The shape of the Command Center price list. */
+const listed = (code: string, monthly: number | null, yearly: number | null, yearlyPerMonth: number | null, custom = false) => ({ code, currency: "USD", monthly, yearly, yearly_per_month: yearlyPerMonth, custom, paddle: { live: { monthly: code === "starter" ? "pri_m" : "", yearly: "" }, sandbox: { monthly: "", yearly: "" } } });
+const YEARLY = { code: "yearly", kind: "yearly", type: "percent", value: 20, applies_to: ["all"], active: true };
+const PRICES = { apps: { convergence: { discounts: [YEARLY], plans: [listed("free", 0, 0, 0), listed("starter", 49, 470, 39), listed("growth", 199, 1910, 159), listed("agency", 949, 9110, 759), listed("enterprise", 3999, null, null, true)] } } };
+const AI_LIMITS: Record<string, number> = { free: 0, starter: 200, growth: 800, agency: 2500, enterprise: 15000 };
+
 /** Reads the seeded catalog from the migrations, so the tests follow the real values. */
-function seededPlans(): PlanRow[] {
+function seededPlans(): PricedPlan[] {
+  const prices = readPriceList(PRICES)!;
   const read = (name: string) => readFileSync(new URL(`../drizzle/${name}`, import.meta.url), "utf8");
   const limits = read("0017_plan_limits_and_bulk_email.sql");
   const number = (value: string) => value.startsWith("NULL") ? null : Number(value);
@@ -32,9 +42,9 @@ function seededPlans(): PlanRow[] {
     const [key, plan] = [match[1], base.get(match[1])!];
     return {
       key, name: plan[2], sortOrder: Number(plan[3]), currency: "USD", isActive: true,
-      monthlyPriceCents: number(plan[4]), yearlyPriceCents: number(plan[5]), contactSales: plan[6] === "true",
+      monthlyPriceCents: prices.get(key)!.monthlyPriceCents, yearlyPriceCents: prices.get(key)!.yearlyPriceCents, yearlyPerMonthCents: prices.get(key)!.yearlyPerMonthCents, yearlySavingPercent: prices.get(key)!.yearlySavingPercent, contactSales: plan[6] === "true",
       contactLimit: number(match[2]), emailSendLimit: number(match[3]), dailyEmailLimit: number(match[4]), seatLimit: number(match[5]),
-      aiRequestLimit: number(match[6]), workflowLimit: number(match[7]), pipelineLimit: number(match[8]), clientWorkspaceLimit: number(match[9]),
+      aiRequestLimit: AI_LIMITS[key], workflowLimit: number(match[7]), pipelineLimit: number(match[8]), clientWorkspaceLimit: number(match[9]),
       emailBadge: match[10] === "true", bouncePauseBps: number(match[11]), complaintPauseBps: number(match[12]), comingSoon: match[13] ? [match[13]] : [],
       features: [...new Set([...quoted(plan[7]), ...(key === "free" ? [] : ["sending_domain", "developer_api"])])],
     };
@@ -43,18 +53,18 @@ function seededPlans(): PlanRow[] {
 const plans = seededPlans();
 const plan = (key: string) => plans.find((row) => row.key === key)!;
 
-test("the seeded catalog holds the approved prices and limits", () => {
-  assert.deepEqual(plans.map((row) => [row.key, row.monthlyPriceCents, row.yearlyPriceCents, row.contactLimit, row.emailSendLimit, row.dailyEmailLimit, row.seatLimit, row.aiRequestLimit, row.workflowLimit]), [
-    ["free", 0, 0, 2500, 500, 100, 2, 25, 2],
-    ["starter", 4900, 47040, 10000, 40000, null, null, 1000, 20],
-    ["growth", 19900, 191040, 50000, 200000, null, null, 5000, null],
-    ["agency", 94900, 911040, 250000, 1000000, null, null, 20000, null],
-    ["enterprise", null, null, null, null, null, null, null, null],
+test("the seeded catalog holds the approved limits", () => {
+  assert.deepEqual(plans.map((row) => [row.key, row.monthlyPriceCents, row.yearlyPriceCents, row.contactLimit, row.emailSendLimit, row.dailyEmailLimit, row.seatLimit, row.workflowLimit]), [
+    ["free", 0, 0, 2500, 500, 100, 2, 2],
+    ["starter", 4900, 47000, 10000, 40000, null, null, 20],
+    ["growth", 19900, 191000, 50000, 200000, null, null, null],
+    ["agency", 94900, 911000, 250000, 1000000, null, null, null],
+    ["enterprise", null, null, null, null, null, null, null],
   ]);
 });
 
 test("public plans show the yearly saving and never an Enterprise figure", () => {
-  assert.deepEqual(plans.slice(1, 4).map((row) => [toPublicPlan(row).yearlyPricePerMonth, toPublicPlan(row).yearlySavingPercent]), [[39.2, 20], [159.2, 20], [759.2, 20]]);
+  assert.deepEqual(plans.slice(1, 4).map((row) => [toPublicPlan(row).yearlyPricePerMonth, toPublicPlan(row).yearlySavingPercent]), [[39, 20], [159, 20], [759, 20]]);
   const enterprise = toPublicPlan(plan("enterprise"));
   assert.equal(enterprise.contactSales, true);
   assert.equal(/\d/.test(JSON.stringify(enterprise)), false);
@@ -63,13 +73,13 @@ test("public plans show the yearly saving and never an Enterprise figure", () =>
 
 test("every pricing card shows the same approved lines", () => {
   const lines = (key: string) => toPublicPlan(plan(key), "Acme").highlights;
-  assert.deepEqual(lines("free"), ["2,500 contacts", "500 emails a month, up to 100 a day", "2 users", "25 AI requests a month", "2 simple workflows", "1 sales pipeline", 'Small "Sent with Acme" line in emails']);
-  assert.deepEqual(lines("starter"), ["10,000 contacts", "40,000 emails a month", "Unlimited users", "1,000 AI requests a month", "20 simple workflows", "Your own sending domain", "API and webhooks", "No branding in your emails"]);
+  assert.deepEqual(lines("free"), ["2,500 contacts", "500 emails a month, up to 100 a day", "2 users", "2 simple workflows", "1 sales pipeline", 'Small "Sent with Acme" line in emails']);
+  assert.deepEqual(lines("starter"), ["10,000 contacts", "40,000 emails a month", "Unlimited users", "200 AI requests a month", "20 simple workflows", "Your own sending domain", "API and webhooks", "No branding in your emails"]);
   assert.ok(lines("growth").includes("Unlimited workflows"));
   assert.ok(lines("agency").includes("25 client workspaces (coming soon)"));
 });
 
-const METRICS: LimitMetric[] = ["contacts", "seats", "ai_requests", "email_sends", "daily_emails", "workflows"];
+const METRICS: LimitMetric[] = ["contacts", "seats", "email_sends", "daily_emails", "workflows"];
 for (const [key, next] of [["free", "Starter"], ["starter", "Growth"], ["growth", "Agency"], ["agency", "Enterprise"]] as const) {
   test(`${key}: every limit is refused with a 402 that names ${next}`, () => {
     const limits = planLimits(plan(key), null);
@@ -177,6 +187,8 @@ test("checkout refuses a wrong price, environment or policy link", () => {
   assert.deepEqual(readCheckoutSession({ status: 201, body }, expected), { priceId: "pri_1", customData: { intent_token: "i" } });
   assert.deepEqual(readCheckoutSession({ status: 201, body: { ...body, amount_minor_units: 9900 } }, expected), { error: "OFFER_PRICE_MISMATCH" });
   assert.deepEqual(readCheckoutSession({ status: 201, body: { ...body, environment: "live" } }, expected), { error: "ENVIRONMENT_MISMATCH" });
+  assert.deepEqual(readCheckoutSession({ status: 201, body }, { ...expected, listPriceId: "pri_2" }), { error: "OFFER_PRICE_MISMATCH" });
+  assert.equal("error" in readCheckoutSession({ status: 201, body }, { ...expected, listPriceId: "pri_1" }), false);
   assert.deepEqual(readCheckoutSession({ status: 409, body: { error: "OFFER_INACTIVE" } }, expected), { error: "OFFER_INACTIVE" });
   assert.deepEqual(readCheckoutSession(null, expected), { error: "BILLING_UNAVAILABLE" });
   for (const code of ["OFFER_INACTIVE", "WORKSPACE_LINK_CONFLICT", "POLICY_ACCEPTANCE_REQUIRED"]) assert.notEqual(checkoutMessage(code), checkoutMessage("SOMETHING_ELSE"));
@@ -186,22 +198,90 @@ test("checkout refuses a wrong price, environment or policy link", () => {
   assert.equal(readCheckoutPolicy({ status: 200, body: { ...policy, refund_url: "https://b.example" } }, links), null);
 });
 
-test("customers use OpenAI, listed workspaces use Groq, and a missing key never switches provider", async (context) => {
-  const env = { OPENAI_API_KEY: "o", OPENAI_MODEL: "small", GROQ_API_KEY: "g", GROQ_MODEL: "openai/gpt-oss-120b", AI_GROQ_WORKSPACE_IDS: "owner-1, OWNER-2" };
-  assert.equal(aiConnection("customer", env)?.provider, "openai");
-  assert.equal(aiConnection("owner-2", env)?.provider, "groq");
-  assert.equal(aiConnection("customer", { ...env, OPENAI_API_KEY: "" }), null);
-  assert.equal(aiConnection("customer", { ...env, OPENAI_MODEL: undefined }), null);
-  assert.equal(aiConnection("owner-1", { ...env, GROQ_API_KEY: "" }), null);
-  assert.equal(aiConnection("customer", { ...env, AI_PROVIDER_DEFAULT: "other" }), null);
-  const answers = [new Response(JSON.stringify({ choices: [{ message: { content: "Hello" } }] })), new Response(JSON.stringify({ choices: [{ message: { content: "" } }] })), new Response(JSON.stringify({ error: { code: "invalid_api_key", message: "key o is wrong" } }), { status: 401 })];
-  const sent: string[] = [];
-  context.mock.method(globalThis, "fetch", async (_url: string, init: RequestInit) => { sent.push(String(init.body)); return answers.shift()!; });
-  const connection = aiConnection("customer", env)!;
-  assert.equal(await completeChat(connection, { messages: [{ role: "user", content: "Hi" }], maxTokens: 10, json: true }), "Hello");
-  assert.deepEqual(JSON.parse(sent[0]), { model: "small", messages: [{ role: "user", content: "Hi" }], max_completion_tokens: 10, response_format: { type: "json_object" } });
-  await assert.rejects(completeChat(connection, { messages: [], maxTokens: 10 }), /empty answer/);
-  await assert.rejects(completeChat(connection, { messages: [], maxTokens: 10 }), /^Error: openai answered 401 \(invalid_api_key\)$/);
+test("AI requests are signed exactly like the PHP client signs them", () => {
+  // Made with PHP: hash_hmac("sha256", implode("\n", ["NXA1", "POST", path, "", ts, nonce, hash("sha256", body)]), secret)
+  const base = { secret: "s".repeat(32), method: "post", path: "/v1/chat", timestamp: "1700000000", nonce: "abcdefghijklmnop", body: '{"a":1}' };
+  assert.equal(signAiRequest(base), "2ce0f8ef33828b8564485ab5e463562705a53ea8760761b643750bd3a0caad35");
+  assert.notEqual(signAiRequest(base), signAiRequest({ ...base, body: "{}" }));
+  assert.equal(aiConfig({}), null);
+  assert.equal(aiConfig({ AI_SERVICE_SECRET: "short", AI_SERVICE_URL: "https://ai.example" }), null);
+  assert.equal(aiConfig({ AI_SERVICE_SECRET: "s".repeat(32), AI_SERVICE_URL: "http://ai.example" }), null);
+  assert.equal(aiConfig({ AI_SERVICE_SECRET: "s".repeat(32) }), null);
+  assert.equal(aiConfig({ AI_SERVICE_SECRET: "s".repeat(32), AI_SERVICE_URL: "https://ai.example/" })?.baseUrl, "https://ai.example");
+});
+
+test("the real plan code is sent, trial during a trial, owner for the owner's workspaces", () => {
+  const env = { AI_OWNER_WORKSPACE_IDS: "owner-1, OWNER-2" };
+  for (const planKey of ["free", "starter", "growth", "agency", "enterprise"]) assert.equal(aiPlanCode("customer", { planKey, onTrial: false }, env), planKey);
+  assert.equal(aiPlanCode("customer", { planKey: "growth", onTrial: true }, env), "trial");
+  assert.equal(aiPlanCode("owner-2", { planKey: "growth", onTrial: true }, env), "owner");
+  assert.equal(aiPlanCode("customer", { planKey: null, onTrial: false }, {}), "free");
+});
+
+test("one signed AI call, and every refusal has words for the user", async (context) => {
+  const calls: Array<{ url: string; init: RequestInit }> = [];
+  context.mock.method(globalThis, "fetch", async (url: string, init: RequestInit) => { calls.push({ url, init }); return new Response(JSON.stringify({ ok: true, text: "Hello" })); });
+  process.env.AI_SERVICE_SECRET = "s".repeat(32);
+  process.env.AI_SERVICE_URL = "https://ai.example";
+  assert.equal(await askAi({ workspace: "w", plan: "trial", feature: "assistant", messages: [{ role: "user", content: "Hi" }], maxTokens: 10, json: true }), "Hello");
+  delete process.env.AI_SERVICE_SECRET;
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].url, "https://ai.example/v1/chat");
+  assert.deepEqual(JSON.parse(String(calls[0].init.body)), { messages: [{ role: "user", content: "Hi" }], workspace: "w", plan: "trial", feature: "assistant", max_tokens: 10, json: true });
+  const headers = calls[0].init.headers as Record<string, string>;
+  assert.equal(headers["X-NXA-Key"], "convergence");
+  assert.equal(headers["X-NXA-Signature"], signAiRequest({ secret: "s".repeat(32), method: "POST", path: "/v1/chat", timestamp: headers["X-NXA-Timestamp"], nonce: headers["X-NXA-Nonce"], body: String(calls[0].init.body) }));
+  await assert.rejects(askAi({ workspace: "w", plan: "free", feature: "assistant", messages: [], maxTokens: 10 }), { code: "not_configured", status: 503 });
+  assert.equal(calls.length, 1, "no secret, no request");
+  const fails = (response: AiResponse | null, expected: { code: string; status: number; message?: string }) => assert.throws(() => readAiAnswer(response), expected);
+  fails({ status: 429, body: { ok: false, error: "plan_limit_reached", notice: { message: "All used" } } }, { code: "plan_limit_reached", status: 402, message: "All used" });
+  fails({ status: 503, body: { error: "busy", notice: { message: "Busy" } } }, { code: "busy", status: 503, message: "Busy" });
+  fails({ status: 403, body: { error: "app_disabled", notice: { message: "Off" } } }, { code: "app_disabled", status: 503, message: "Off" });
+  fails({ status: 401, body: { error: "bad_signature" } }, { code: "bad_signature", status: 503, message: "AI is not set up yet" });
+  fails({ status: 422, body: { error: "refused" } }, { code: "refused", status: 422 });
+  fails({ status: 200, body: { ok: true, text: " " } }, { code: "empty_answer", status: 502 });
+  fails(null, { code: "no_answer", status: 503 });
+});
+
+test("AI counts, limits and the trial length come only from the service", () => {
+  assert.deepEqual(readAiUsage({ status: 200, body: { ok: true, usage: { uses: 3, limit: 30, period: "whole_trial" } } }), { used: 3, limit: 30, wholeTrial: true });
+  assert.deepEqual(readAiUsage({ status: 200, body: { ok: true, usage: { uses: 3, limit: null, period: "month" } } }), { used: 3, limit: null, wholeTrial: false });
+  assert.equal(readAiUsage(null), null);
+  assert.equal(readTrialDays({ status: 200, body: { ok: true, trial_days: 21 } }), 21);
+  assert.equal(readTrialDays({ status: 200, body: { ok: true, trial_days: 0 } }), 0);
+  assert.equal(readTrialDays({ status: 200, body: { ok: true, trial_days: null } }), null);
+  assert.equal(readTrialDays(null), null);
+  assert.deepEqual([...readAiPlanLimits({ status: 200, body: { ok: true, plans: { free: 0, owner: null, odd: "x" } } })!], [["free", 0], ["owner", null]]);
+});
+
+test("prices come only from the Command Center list, and an unreadable list shows none", () => {
+  const list = readPriceList(PRICES)!;
+  assert.deepEqual([...list].map(([key, row]) => [key, row.monthlyPriceCents, row.yearlyPriceCents]), [["free", 0, 0], ["starter", 4900, 47000], ["growth", 19900, 191000], ["agency", 94900, 911000], ["enterprise", null, null]]);
+  assert.equal(list.get("starter")!.paddle.live.monthly, "pri_m");
+  const saving = (discount: object, code = "starter") => readPriceList({ apps: { convergence: { ...PRICES.apps.convergence, discounts: [{ ...YEARLY, ...discount }] } } })!.get(code)!.yearlySavingPercent;
+  assert.deepEqual([saving({}), saving({ active: false }), saving({ value: 15 }), saving({ applies_to: ["growth"] }), saving({ applies_to: ["growth"] }, "growth"), saving({ kind: "coupon" })], [20, null, 15, null, 20, null], "only an active yearly discount is shown");
+  assert.equal(readPriceList({ apps: { convergence: { plans: [listed("starter", 49, 470.4, 39.2)] } } })!.get("starter")!.yearlyPriceCents, null, "an amount with cents is not a price");
+  for (const bad of [null, {}, { apps: {} }, { apps: { convergence: { plans: [] } } }, { apps: { convergence: { plans: [{ code: "free" }] } } }]) assert.equal(readPriceList(bad), null);
+  const unpriced = toPublicPlan({ ...plan("starter"), monthlyPriceCents: null, yearlyPriceCents: null, aiRequestLimit: undefined });
+  assert.deepEqual([unpriced.priceUnavailable, unpriced.contactSales, unpriced.monthlyPrice, unpriced.yearlyPrice, unpriced.contactLimit], [true, false, null, null, 10000]);
+  assert.equal(unpriced.highlights.some((line) => /AI/.test(line)), false);
+});
+
+test("a trial runs to its saved end date, and only from the plan it started on", () => {
+  const trial = { planKey: "growth", basePlanKey: "free", startedAt: new Date("2027-01-01T00:00:00Z"), endsAt: new Date("2027-01-15T00:00:00Z") };
+  assert.equal(trialIsActive(trial, "free", new Date("2027-01-14T23:59:59Z")), true);
+  assert.equal(trialIsActive(trial, "free", new Date("2027-01-15T00:00:00Z")), false);
+  assert.equal(trialIsActive(trial, "starter", new Date("2027-01-02T00:00:00Z")), false, "a purchase ends the trial");
+  assert.equal(trialIsActive({ ...trial, endsAt: new Date("2027-03-01T00:00:00Z") }, "free", new Date("2027-02-01T00:00:00Z")), true, "any saved length counts");
+  assert.equal(trialIsActive(null, "free"), false);
+  const keys = (base: string | null) => trialPlans(plans, base).map((row) => row.key);
+  assert.deepEqual([keys("free"), keys("starter"), keys("growth"), keys("agency"), keys("enterprise"), keys(null)], [["starter", "growth", "agency"], ["growth"], ["agency"], [], [], []]);
+});
+
+test("a trial opens features but never bulk email", () => {
+  const tried = planOnTrial(plan("agency"), plan("free"));
+  assert.deepEqual([tried.key, tried.contactLimit, tried.features], ["agency", 250000, plan("agency").features]);
+  assert.deepEqual([tried.emailSendLimit, tried.dailyEmailLimit, tried.emailBadge, tried.bouncePauseBps], [500, 100, true, plan("free").bouncePauseBps]);
 });
 
 test("an unverified address never becomes the sender", () => {
