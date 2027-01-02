@@ -1,4 +1,5 @@
 import { AuthShell, LegalLine } from "@/components/auth/AuthShell";
+import { PlanBox } from "@/components/auth/PlanBox";
 import { getPublicConfig } from "@/lib/app-config";
 import { getPricedCatalog } from "@/lib/plan-catalog";
 import { toPublicPlan } from "@/lib/plan-rules";
@@ -14,7 +15,6 @@ export default async function SignUpPage({ searchParams }: { searchParams: Promi
   const choice = await readPlanChoice(first(query.plan), first(query.billing_period));
   const row = plans.find((plan) => plan.key === choice.planKey);
   const plan = row ? toPublicPlan(row, config.brandName || undefined) : null;
-  const price = plan ? choice.billingPeriod === "yearly" ? plan.yearlyPrice : plan.monthlyPrice : null;
 
   return (
     <AuthShell config={config} logoHeight={46}>
@@ -23,13 +23,14 @@ export default async function SignUpPage({ searchParams }: { searchParams: Promi
         next={first(query.next) || null}
         choice={choice}
         plan={
-          plan && price !== null && (
-            <div className="auth-plan">
-              <span>{plan.name} plan</span>
-              <strong>{price === 0 ? "Free" : <>{new Intl.NumberFormat("en-US", { style: "currency", currency: plan.currency, maximumFractionDigits: 0 }).format(price)} a {choice.billingPeriod === "yearly" ? "year" : "month"}</>}</strong>
-              <ul>{plan.highlights.map((line) => <li key={line}>{line}</li>)}</ul>
-              {price > 0 && config.refundUrl && <p>{Number(config.refundDays) ? `${Number(config.refundDays)} day refund window. ` : ""}<a href={config.refundUrl} target="_blank" rel="noopener noreferrer">Refund and Cancellation Policy</a></p>}
-            </div>
+          plan && (
+            <PlanBox
+              plan={plan}
+              period={choice.billingPeriod === "yearly" ? "yearly" : "monthly"}
+              refundUrl={config.refundUrl}
+              refundDays={Number(config.refundDays) || null}
+              changeUrl={config.marketingUrl && `${config.marketingUrl}#pricing`}
+            />
           )
         }
         legal={<LegalLine config={config} lead="By creating an account" />}
