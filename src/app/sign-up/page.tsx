@@ -1,5 +1,5 @@
 import { AuthShell, LegalLine } from "@/components/auth/AuthShell";
-import { PlanBox } from "@/components/auth/PlanBox";
+import { PlanDrawer } from "@/components/auth/PlanDrawer";
 import { getPublicConfig } from "@/lib/app-config";
 import { getPricedCatalog } from "@/lib/plan-catalog";
 import { toPublicPlan } from "@/lib/plan-rules";
@@ -24,7 +24,7 @@ export default async function SignUpPage({ searchParams }: { searchParams: Promi
         choice={choice}
         plan={
           plan && (
-            <PlanBox
+            <PlanDrawer
               plan={plan}
               period={choice.billingPeriod === "yearly" ? "yearly" : "monthly"}
               refundUrl={config.refundUrl}
